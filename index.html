@@ -565,7 +565,7 @@ const _cache = {};
 
 
 // Sincronización en tiempo real — escucha cambios de Firebase
-const CLAVES_SYNC = ['presupuestos','cuentas','ordenes','pedidos','empleados_horas','proveedores','cat_materiales','cat_piezas','cat_herrajes','movimientos','pagos_fijos','finanzas_config','produccion_config','papelera','contadores','clientes','costeo_config','materiales','fondos_config','personal','agenda_notas','gastos','ventas','productos','ahorro_usd'];
+const CLAVES_SYNC = ['presupuestos','cuentas','ordenes','pedidos','empleados_horas','proveedores','cat_materiales','cat_piezas','cat_herrajes','movimientos','pagos_fijos','finanzas_config','produccion_config','papelera','contadores','clientes','costeo_config','materiales','fondos_config','personal','agenda_notas','gastos','ventas','productos','ahorro_usd','combos'];
 
 
 // ══ OFFLINE / COLA DE CAMBIOS PENDIENTES ══
@@ -657,7 +657,7 @@ function refrescarPantallaPorClave(k){
   if(pantalla==='finanzas')renderFinanzas();
   if(pantalla==='gastos'&&k==='gastos')renderGastos();
   if(pantalla==='ventas'&&k==='ventas')renderVentas();
-  if(pantalla==='precios'&&['productos','materiales','costeo_config'].includes(k))renderPrecios();
+  if(pantalla==='precios'&&['productos','materiales','costeo_config','combos'].includes(k))renderPrecios();
  }catch(e){}
 }
 function mostrarToastSync(msg){
@@ -1751,8 +1751,9 @@ function renderPrecios(){
   <div class="stat-card presup"><div class="s-num">${todos.length}</div><div class="s-label">Productos</div></div>
   <div class="stat-card ot" onclick="preciosSetFiltro('desactualizados')"><div class="s-num">${desact.length}</div><div class="s-label">Con precio desactualizado</div></div></div>
   <div class="btn-row" style="margin-bottom:12px"><button class="btn btn-secondary" onclick="abrirModalAjustesPrecios()">⚙️ Márgenes y tasas</button><button class="btn btn-primary" onclick="abrirFijarTodos()">📌 Fijar precios</button></div>`;
- const chips=[['todos','Todos'],['lista','En lista de precios'],['desactualizados','Desactualizados'],['faltantes','Sin precio de material']];
+ const chips=[['todos','Todos'],['lista','En lista de precios'],['desactualizados','Desactualizados'],['faltantes','Sin precio de material'],['combos','🎁 Combos']];
  html+=`<div style="display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:4px">${chips.map(c=>`<button class="presup-tab${preciosFiltro===c[0]?' active':''}" onclick="preciosSetFiltro('${c[0]}')">${c[1]}${c[0]==='faltantes'&&faltan.length?' ('+faltan.length+')':''}</button>`).join('')}</div>`;
+ if(preciosFiltro==='combos'){html+=combosHtml();cont.innerHTML=html;return;}
  let lista=todos.slice();
  if(preciosFiltro==='lista')lista=lista.filter(x=>x.p.enLista);
  else if(preciosFiltro==='desactualizados')lista=desact.slice();
@@ -1871,6 +1872,7 @@ function renderProducto(){
    <button class="add-row-btn" onclick="prhAgregarFila({operarios:1})">＋ Agregar tarea</button></div>
   <div class="form-card"><h3>💰 Costo y precios</h3><div id="pr-resumen"></div></div>
   ${p?`<div class="form-card"><h3>📌 Precio vigente</h3><div id="pr-vigente"></div></div>`:''}
+  ${p?`<div class="form-card"><h3>🧩 Despiece y plano</h3><p style="font-size:12px;color:var(--gris);margin-bottom:10px">${(p.despiece||[]).length?(p.despiece||[]).length+' pieza(s) cargadas.':'Todavía sin despiece.'} Listado de materiales y plano 2D.</p><button class="btn btn-azul" style="width:100%" onclick="abrirDespiece(${p.id})">Abrir despiece</button></div>`:''}
   <div class="btn-row" style="margin-bottom:24px">
    ${p?`<button class="btn btn-danger" onclick="eliminarProducto(${p.id})">🗑</button><button class="btn btn-secondary" onclick="duplicarProducto(${p.id})">Duplicar</button>`:''}
    <button class="btn btn-secondary" onclick="irA('precios')">Cancelar</button>
@@ -1979,6 +1981,120 @@ function guardarProducto(){
  DB.set('productos',lista);
  irA('precios');
 }
+
+// ══ DESPIECE Y PLANO 2D de cada mueble de la Lista de precios ══
+// Se guarda en el propio producto como p.despiece (campo nuevo y opcional; no cambia receta, costos ni precios).
+// Cada pieza: {n nombre, c cantidad, l largo mm, a ancho mm, e espesor mm, m material}. Las medidas las cargás vos: el sistema no inventa ninguna.
+const DP_MATS={Pino:{t:[3000,1200]},Melamina:{t:[2600,1830]},MDF:{t:[2600,1830]},Terciado:{t:[2440,1220]},Otro:{t:null}};
+let _dp={id:null,piezas:[],tab:'piezas'};
+function abrirDespiece(id){
+ const p=getProductos().find(x=>x.id===id);if(!p)return;
+ _dp={id,piezas:JSON.parse(JSON.stringify(p.despiece||[])),tab:'piezas'};
+ document.getElementById('modal-despiece')?.remove();
+ const ov=document.createElement('div');ov.className='modal-overlay';ov.id='modal-despiece';
+ ov.innerHTML='<div class="modal-box" id="dp-box" style="max-height:92vh;overflow-y:auto"></div>';
+ document.body.appendChild(ov);
+ dpRender();
+}
+function dpNum(v){const n=parseFloat(v);return n>0?n:0;}
+function dpListado(piezas){
+ const g={};
+ piezas.forEach(x=>{
+  const k=(x.m||'Otro')+(x.e?' '+x.e+' mm':'');
+  const o=g[k]||(g[k]={mat:x.m||'Otro',e:x.e||0,piezas:0,m2:0});
+  o.piezas+=x.c;o.m2+=x.c*x.l*x.a/1e6;
+ });
+ return Object.keys(g).map(k=>{const o=g[k],t=(DP_MATS[o.mat]||{}).t;o.placas=t?o.m2/(t[0]*t[1]/1e6):null;o.tabla=t;o.k=k;return o;});
+}
+function dpLeer(){
+ document.querySelectorAll('#dp-filas .dp-fila').forEach(f=>{
+  const i=parseInt(f.dataset.i),x=_dp.piezas[i];if(!x)return;
+  x.n=f.querySelector('.dp-n').value;x.c=dpNum(f.querySelector('.dp-c').value)||1;
+  x.l=dpNum(f.querySelector('.dp-l').value);x.a=dpNum(f.querySelector('.dp-a').value);
+  x.e=dpNum(f.querySelector('.dp-e').value);x.m=f.querySelector('.dp-m').value;
+ });
+}
+function dpTab(t){dpLeer();_dp.tab=t;dpRender();}
+function dpRender(){
+ const box=document.getElementById('dp-box');if(!box)return;
+ const p=getProductos().find(x=>x.id===_dp.id);
+ const tabs=[['piezas','Piezas'],['mat','Materiales'],['plano','Plano 2D']].map(t=>`<button type="button" class="presup-tab${_dp.tab===t[0]?' active':''}" style="padding:5px 12px;font-size:11px" onclick="dpTab('${t[0]}')">${t[1]}</button>`).join('');
+ let body='';
+ if(_dp.tab==='piezas'){
+  body=`<p style="font-size:11px;color:var(--gris);margin-bottom:8px">Medidas en mm. Largo y ancho son los de la pieza ya cortada.</p><div id="dp-filas">`+
+  _dp.piezas.map((x,i)=>`<div class="dp-fila" data-i="${i}" style="background:var(--crema);border-radius:10px;padding:8px;margin-bottom:8px">
+   <div style="display:flex;gap:6px;margin-bottom:6px"><input type="text" class="dp-n" value="${gastoEsc(x.n||'')}" placeholder="Pieza (ej: Lateral)" style="flex:1"><button type="button" class="cobro-btn" style="background:var(--rojo-cl);color:var(--rojo);padding:6px 10px" onclick="dpQuitar(${i})">✕</button></div>
+   <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"><div><div style="font-size:9px;color:var(--gris)">Cant.</div><input type="number" class="dp-c" value="${x.c||1}" min="1"></div>
+    <div><div style="font-size:9px;color:var(--gris)">Largo</div><input type="number" class="dp-l" value="${x.l||''}"></div>
+    <div><div style="font-size:9px;color:var(--gris)">Ancho</div><input type="number" class="dp-a" value="${x.a||''}"></div>
+    <div><div style="font-size:9px;color:var(--gris)">Espesor</div><input type="number" class="dp-e" value="${x.e||''}"></div></div>
+   <select class="dp-m" style="margin-top:6px;width:100%">${Object.keys(DP_MATS).map(m=>`<option${(x.m||'Pino')===m?' selected':''}>${m}</option>`).join('')}</select></div>`).join('')+`</div>
+  <button class="add-row-btn" onclick="dpAgregar()">＋ Agregar pieza</button>
+  <button class="add-row-btn" style="margin-top:6px" onclick="dpCargarBajoMesada()">⚙️ Cargar Bajo Mesada 1400 (motor HitHub)</button>`;
+ } else if(_dp.tab==='mat'){
+  dpLeer();
+  const L=dpListado(_dp.piezas.filter(x=>x.l>0&&x.a>0));
+  body=L.length?L.map(o=>`<div class="res-row"><span class="rl"><b>${gastoEsc(o.k)}</b><br><span style="font-size:10px">${o.piezas} pieza(s)${o.tabla?' · tablero '+o.tabla[0]+'×'+o.tabla[1]:''}</span></span><span class="rv">${(Math.round(o.m2*1000)/1000).toFixed(3)} m²${o.placas!==null?'<br><span style="font-size:10px;font-weight:400">= '+o.placas.toFixed(2)+' tableros</span>':''}</span></div>`).join('')+
+   `<p style="font-size:10px;color:var(--gris);margin-top:8px">Los m² son exactos de las piezas. "Tableros" es solo la división por la superficie del tablero, sin desperdicio ni optimización de cortes (eso lo calcula el optimizador de cortes).</p>`
+   :'<p style="font-size:12px;color:var(--gris);text-align:center;padding:16px">Cargá piezas con largo y ancho para ver el listado.</p>';
+ } else {
+  dpLeer();body=dpPlanoHtml(p);
+ }
+ box.innerHTML=`<h3>🧩 ${gastoEsc(p?p.nombre:'Despiece')}</h3><div style="display:flex;gap:6px;margin-bottom:10px">${tabs}</div>${body}
+  <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="document.getElementById('modal-despiece').remove()">Cerrar</button><button class="btn btn-primary" onclick="dpGuardar()">Guardar despiece</button></div>`;
+}
+function dpAgregar(){dpLeer();_dp.piezas.push({n:'',c:1,l:0,a:0,e:18,m:'Pino'});dpRender();}
+function dpQuitar(i){dpLeer();_dp.piezas.splice(i,1);dpRender();}
+function dpCargarBajoMesada(){
+ dpLeer();
+ if(_dp.piezas.some(x=>x.n||x.l)&&!confirm('Esto reemplaza las piezas que hay cargadas. ¿Seguir?'))return;
+ // Valores del motor HitHub para el Bajo Mesada pino 1400×800×560 con patas de madera de 80 (3 puertas, 4 cajones).
+ // No incluye cajones, piso ni fondo: esas reglas siguen pendientes en HitHub y se cargan a mano.
+ _dp.piezas=[{n:'Lateral',c:2,l:560,a:682,e:18,m:'Pino'},{n:'Divisor central',c:1,l:560,a:682,e:18,m:'Pino'},{n:'Faja (frente / fondo)',c:2,l:1364,a:100,e:18,m:'Pino'},
+  {n:'Puerta - larguero',c:6,l:70,a:602,e:22,m:'Pino'},{n:'Puerta - travesaño',c:6,l:216,a:70,e:22,m:'Pino'},{n:'Puerta - tablero',c:3,l:216,a:482,e:18,m:'Pino'}];
+ dpRender();
+ alert('Se cargó el despiece del Bajo Mesada 1400×800×560 (patas de madera de 80). Faltan los cajones, el piso y el fondo: sus reglas todavía están pendientes en HitHub.');
+}
+function dpGuardar(){
+ dpLeer();
+ const limpias=_dp.piezas.filter(x=>x.n||x.l||x.a);
+ if(limpias.some(x=>!(x.l>0&&x.a>0))){alert('Hay piezas sin largo o sin ancho. Completalas o quitalas.');return;}
+ const lista=getProductos(),p=lista.find(x=>x.id===_dp.id);if(!p)return;
+ if(limpias.length)p.despiece=limpias;else delete p.despiece;
+ p.updatedAt=Date.now();
+ DB.set('productos',lista);
+ document.getElementById('modal-despiece')?.remove();
+ if(prodEditId===_dp.id)renderProducto();
+}
+// Plano 2D: vistas frente / lateral / planta con cotas (medidas generales del producto, en cm → mm) y hoja de piezas a escala.
+function dpPlanoHtml(p){
+ let h='';
+ const W=(p&&p.ancho>0)?p.ancho*10:0,H=(p&&p.alto>0)?p.alto*10:0,D=(p&&p.profundidad>0)?p.profundidad*10:0;
+ const svgCaja=(w,hh,tit,cw,ch)=>{
+  const VW=360,k=Math.min(280/w,200/hh),pw=w*k,ph=hh*k,mx=(VW-pw)/2,my=34;
+  return `<div style="margin-bottom:10px"><div style="font-size:11px;font-weight:600;margin-bottom:2px">${tit}</div><svg viewBox="0 0 ${VW} ${ph+my*2}" style="width:100%;background:#fff;border-radius:8px">
+   <rect x="${mx}" y="${my}" width="${pw}" height="${ph}" fill="#f7efe2" stroke="#5a3a1e" stroke-width="1.5"/>
+   <line x1="${mx}" y1="${my-12}" x2="${mx+pw}" y2="${my-12}" stroke="#a33" stroke-width="1"/><text x="${mx+pw/2}" y="${my-16}" font-size="11" text-anchor="middle" fill="#a33">${cw} mm</text>
+   <line x1="${mx-12}" y1="${my}" x2="${mx-12}" y2="${my+ph}" stroke="#a33" stroke-width="1"/><text x="${mx-16}" y="${my+ph/2}" font-size="11" text-anchor="middle" fill="#a33" transform="rotate(-90 ${mx-16} ${my+ph/2})">${ch} mm</text></svg></div>`;};
+ if(W&&H)h+=svgCaja(W,H,'Frente',W,H);
+ if(D&&H)h+=svgCaja(D,H,'Lateral',D,H);
+ if(W&&D)h+=svgCaja(W,D,'Planta (vista desde arriba)',W,D);
+ if(!(W&&H&&D))h+=`<p style="font-size:11px;color:var(--naranja);margin-bottom:10px">${(W&&H)||(D&&H)||(W&&D)?'Faltan algunas ':'Faltan las '}medidas generales (alto, ancho, profundidad) del producto: cargalas en el producto para ver ${W&&H&&D?'':'todas las '}vistas.</p>`;
+ const ps=_dp.piezas.filter(x=>x.l>0&&x.a>0);
+ if(ps.length){
+  const sorted=ps.slice().sort((a,b)=>Math.max(b.l,b.a)-Math.max(a.l,a.a));
+  const maxL=Math.max.apply(null,sorted.map(x=>Math.max(x.l,x.a))),k=300/maxL,gap=8,mg=6;
+  let x0=mg,y0=mg,rowH=0,items='';
+  sorted.forEach(x=>{
+   const w=Math.max(x.l,x.a)*k,hh=Math.min(x.l,x.a)*k;
+   if(x0+w>300+mg&&x0>mg){x0=mg;y0+=rowH+gap+12;rowH=0;}
+   items+=`<rect x="${x0}" y="${y0}" width="${w}" height="${hh}" fill="#f7efe2" stroke="#5a3a1e"/><text x="${x0+2}" y="${y0+hh+10}" font-size="8" fill="#333">${gastoEsc((x.c>1?x.c+'× ':'')+(x.n||'pieza'))} ${Math.max(x.l,x.a)}×${Math.min(x.l,x.a)}</text>`;
+   x0+=w+gap;rowH=Math.max(rowH,hh);
+  });
+  h+=`<div style="font-size:11px;font-weight:600;margin:6px 0 2px">Piezas a escala</div><svg viewBox="0 0 ${300+mg*2} ${y0+rowH+mg+14}" style="width:100%;background:#fff;border-radius:8px">${items}</svg>`;
+ }
+ return h;
+}
 function duplicarProducto(id){
  const lista=getProductos(),p=lista.find(x=>x.id===id);
  if(!p)return;
@@ -2048,7 +2164,7 @@ function precioProductoCanal(p,c,canal){
 function margenProductoCanal(c,cfg,canal){return canal==='may'?c.mMay:canal==='combo'?cfg.margenCombo:c.mMin;}
 function abrirSelectorProducto(){
  document.getElementById('modal-sel-prod')?.remove();
- _selProd={q:'',canal:'min',id:null};
+ _selProd={q:'',canal:'min',id:null,modo:'prod',cid:null};
  const ov=document.createElement('div');
  ov.className='modal-overlay';ov.id='modal-sel-prod';
  ov.innerHTML='<div class="modal-box" id="sel-prod-box"></div>';
@@ -2060,8 +2176,28 @@ function selProdRender(){
  const box=document.getElementById('sel-prod-box');
  if(!box)return;
  const chips=Object.entries(CANALES_PRECIO).map(([k,l])=>`<button type="button" class="presup-tab${_selProd.canal===k?' active':''}" style="padding:5px 12px;font-size:11px" onclick="selProdCanal('${k}')">${l}</button>`).join('');
+ if(_selProd.modo==='combos'){
+  const cfg=getCosteoCfg(),idx=materialesIndice();
+  const tabs=`<div style="display:flex;gap:6px;margin-bottom:10px"><button type="button" class="presup-tab" style="padding:5px 12px;font-size:11px" onclick="selProdTab('prod')">Muebles</button><button type="button" class="presup-tab active" style="padding:5px 12px;font-size:11px">🎁 Combos</button></div>`;
+  if(!_selProd.cid){
+   const lista=getCombos().sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+   box.innerHTML=`<h3>🎁 Combo de la lista</h3>${tabs}<div style="max-height:44vh;overflow-y:auto">${lista.length?lista.map(cb=>{const r=calcCombo(cb,cfg,idx);return `<div class="item-card" style="padding:10px 12px;margin-bottom:8px" onclick="_selProd.cid=${cb.id};selProdRender()"><div class="item-nombre" style="font-size:13px;margin-bottom:1px">${gastoEsc(cb.nombre)}</div><div class="item-desc" style="white-space:normal;font-size:11px">${gastoEsc(comboDescripcion(cb))}</div><b style="color:var(--marron2)">${fmt(r.precio)}</b></div>`;}).join(''):'<p style="font-size:12px;color:var(--gris);text-align:center;padding:16px">No hay combos. Armalos en Lista de precios → Combos.</p>'}</div>
+    <div class="btn-row" style="margin-top:10px"><button class="btn btn-secondary" onclick="document.getElementById('modal-sel-prod').remove()">Cancelar</button></div>`;
+   return;
+  }
+  const cb=getCombos().find(x=>x.id===_selProd.cid);
+  if(!cb){_selProd.cid=null;selProdRender();return;}
+  const r=calcCombo(cb,cfg,idx);
+  box.innerHTML=`<h3>🎁 ${gastoEsc(cb.nombre)}</h3><p style="font-size:12px;color:var(--gris);margin-top:-8px;margin-bottom:10px">${gastoEsc(comboDescripcion(cb))}</p>
+   <div class="form-grid"><div class="form-row"><label>Cantidad</label><input type="number" id="sp-cant" value="1" min="0" step="1"></div>
+   <div class="form-row"><label>Precio del combo</label><input type="number" id="sp-precio" step="0.01" value="${Math.round(r.precio)}"></div></div>
+   <p style="font-size:11px;color:var(--gris);margin-bottom:10px">Costo ${fmt(r.costo)} · margen combos ${r.margen}%${r.faltan.length?' · ⚠ hay materiales sin precio':''}</p>
+   <label style="display:flex;gap:8px;align-items:center;font-size:12px;cursor:pointer;background:var(--crema);border-radius:10px;padding:10px 12px"><input type="checkbox" id="sp-costeo" checked style="width:auto"> Sumar sus materiales y horas al Costeo</label>
+   <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="_selProd.cid=null;selProdRender()">‹ Volver</button><button class="btn btn-primary" onclick="selComboConfirmar(${cb.id})">Agregar</button></div>`;
+  return;
+ }
  if(!_selProd.id){
-  box.innerHTML=`<h3>📋 Producto de la lista</h3>
+  box.innerHTML=`<h3>📋 Producto de la lista</h3><div style="display:flex;gap:6px;margin-bottom:10px"><button type="button" class="presup-tab active" style="padding:5px 12px;font-size:11px">Muebles</button><button type="button" class="presup-tab" style="padding:5px 12px;font-size:11px" onclick="selProdTab('combos')">🎁 Combos</button></div>
    <div class="search-bar" style="box-shadow:none;background:var(--crema);margin-bottom:10px"><span>🔍</span><input type="text" id="sp-q" placeholder="Buscar producto o código..." value="${gastoEsc(_selProd.q)}" oninput="_selProd.q=this.value;selProdLista()"></div>
    <div style="display:flex;gap:6px;margin-bottom:10px">${chips}</div>
    <div id="sp-lista" style="max-height:44vh;overflow-y:auto"></div>
@@ -2082,6 +2218,126 @@ function selProdRender(){
   <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="_selProd.id=null;selProdRender()">‹ Volver</button><button class="btn btn-primary" onclick="selProdConfirmar()">Agregar</button></div>`;
 }
 function selProdCanal(k){_selProd.canal=k;selProdRender();}
+// ══ COMBOS: varios muebles de la Lista de precios con su cantidad. Precio = suma de costos ÷ (1 − margen de Combos). ══
+// Es una colección aparte ("combos"): no modifica productos, materiales ni presupuestos ya cargados.
+let _combo={id:null,nombre:'',items:[],q:''};
+function getCombos(){return DB.get('combos')||[];}
+function calcCombo(cb,cfg,idx){
+ cfg=cfg||getCosteoCfg();idx=idx||materialesIndice();
+ let costo=0,sumaMin=0,faltan=[];const lineas=[];
+ (cb.items||[]).forEach(it=>{
+  const p=getProductos().find(x=>x.id===it.productoId);
+  if(!p){faltan.push('Un mueble del combo ya no está en la lista');return;}
+  const c=calcProducto(p,cfg,idx),n=parseFloat(it.cant)||0;
+  costo+=c.costo*n;sumaMin+=c.min*n;
+  c.faltan.forEach(f=>faltan.push(p.nombre+': '+f));
+  lineas.push({p,c,n});
+ });
+ const m=cfg.margenCombo;
+ const precio=(m>0&&m<100)?costo/(1-m/100):costo;
+ return{costo,precio,sumaMin,ahorro:sumaMin>0?1-precio/sumaMin:0,margen:m,faltan,lineas};
+}
+function comboDescripcion(cb){
+ return(cb.items||[]).map(it=>{const p=getProductos().find(x=>x.id===it.productoId);return p?((parseFloat(it.cant)||0)+'× '+p.nombre):'';}).filter(Boolean).join(' + ');
+}
+function combosHtml(){
+ const cfg=getCosteoCfg(),idx=materialesIndice(),lista=getCombos().slice().sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+ let h=`<button class="btn btn-primary" style="width:100%;margin-bottom:12px" onclick="abrirComboEditor(null)">＋ Nuevo combo</button>`;
+ if(!lista.length)return h+`<div class="empty-state"><div class="e-ico">🎁</div><p>Todavía no hay combos.<br>Armá uno eligiendo muebles de tu lista.</p></div>`;
+ h+=`<div class="lista">`+lista.map(cb=>{
+  const r=calcCombo(cb,cfg,idx);
+  return `<div class="item-card" style="border-left-color:${r.faltan.length?'var(--rojo)':'var(--verde2)'}" onclick="abrirComboEditor(${cb.id})">
+   <div class="item-top"><span class="item-codigo">🎁 Combo</span><span class="item-fecha">costo ${fmt(r.costo)}</span></div>
+   <div class="item-nombre">${gastoEsc(cb.nombre||'Sin nombre')}</div>
+   <div class="item-desc" style="white-space:normal">${gastoEsc(comboDescripcion(cb))}</div>
+   <div class="item-footer"><span style="font-size:11px;color:var(--gris)">Sumando cada uno: ${fmt(r.sumaMin)}</span><span><b style="color:var(--marron2)">${fmt(r.precio)}</b>${r.ahorro>0.005?` <span class="item-badge badge-ok">−${Math.round(r.ahorro*100)}%</span>`:''}${r.faltan.length?' <span class="item-badge badge-rojo">Falta precio</span>':''}</span></div></div>`;}).join('')+`</div>`;
+ return h;
+}
+function abrirComboEditor(id){
+ const cb=id?getCombos().find(x=>x.id===id):null;
+ _combo={id:cb?cb.id:null,nombre:cb?cb.nombre:'',items:cb?JSON.parse(JSON.stringify(cb.items||[])):[],q:''};
+ document.getElementById('modal-combo')?.remove();
+ const ov=document.createElement('div');ov.className='modal-overlay';ov.id='modal-combo';
+ ov.innerHTML='<div class="modal-box" id="combo-box"></div>';
+ document.body.appendChild(ov);
+ ov.addEventListener('click',e=>{if(e.target===ov)ov.remove();});
+ comboRender();
+}
+function comboRender(){
+ const box=document.getElementById('combo-box');if(!box)return;
+ const cfg=getCosteoCfg(),r=calcCombo({items:_combo.items},cfg);
+ const filas=_combo.items.map((it,i)=>{const p=getProductos().find(x=>x.id===it.productoId);
+  return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--crema2)"><div style="flex:1;font-size:12px;font-weight:600">${gastoEsc(p?p.nombre:'(ya no está en la lista)')}</div>
+   <input type="number" min="1" step="1" value="${it.cant}" style="width:60px" onchange="comboCant(${i},this.value)"><button class="cobro-btn" style="background:var(--rojo-cl);color:var(--rojo);padding:6px 10px" onclick="comboQuitar(${i})">✕</button></div>`;}).join('');
+ const q=(_combo.q||'').trim().toLowerCase();
+ const sug=q?getProductos().filter(p=>p.activo!==false&&((p.nombre||'')+' '+(p.codigo||'')).toLowerCase().includes(q)).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||'')).slice(0,8):[];
+ box.innerHTML=`<h3>🎁 ${_combo.id?'Editar combo':'Nuevo combo'}</h3>
+  <div class="form-row"><label>Nombre del combo</label><input type="text" id="cb-nombre" value="${gastoEsc(_combo.nombre)}" placeholder="Ej: Dormitorio completo" oninput="_combo.nombre=this.value"></div>
+  <div class="form-row"><label>Agregar mueble de la lista</label><input type="text" id="cb-q" value="${gastoEsc(_combo.q)}" placeholder="Buscar mueble o código..." oninput="comboBuscar(this.value)" autocomplete="off"></div>
+  <div id="cb-sug">${sug.map(p=>`<div class="item-card" style="padding:8px 12px;margin-bottom:6px" onclick="comboAgregar(${p.id})"><div class="item-nombre" style="font-size:12px;margin:0">＋ ${gastoEsc(p.nombre)}${medidasProducto(p)?` <span style="font-weight:400;color:var(--gris)">(${medidasProducto(p)})</span>`:''}</div></div>`).join('')}</div>
+  <div style="margin:8px 0">${filas||'<p style="font-size:12px;color:var(--gris);text-align:center;padding:10px">Buscá y tocá un mueble para sumarlo.</p>'}</div>
+  <div class="res-row"><span class="rl">Costo del combo</span><span class="rv">${fmt(r.costo)}</span></div>
+  <div class="res-row"><span class="rl">Precio del combo (margen ${r.margen}%)</span><span class="rv" style="color:var(--marron2);font-weight:700">${fmt(r.precio)}</span></div>
+  <div class="res-row"><span class="rl">Sumando cada mueble (minorista)</span><span class="rv">${fmt(r.sumaMin)}${r.ahorro>0.005?' · −'+Math.round(r.ahorro*100)+'%':''}</span></div>
+  ${r.faltan.length?`<p style="font-size:11px;color:var(--rojo);margin-top:6px">⚠ Faltan precios: el costo real es mayor.<br>${r.faltan.slice(0,4).map(gastoEsc).join('<br>')}</p>`:''}
+  <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="document.getElementById('modal-combo').remove()">Cancelar</button><button class="btn btn-primary" onclick="comboGuardar()">Guardar</button></div>
+  ${_combo.id?`<button class="btn btn-secondary" style="width:100%;margin-top:8px;color:var(--rojo)" onclick="comboEliminar()">🗑 Eliminar combo</button>`:''}`;
+ if(document.activeElement===document.body&&_combo.q){const e=document.getElementById('cb-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}}
+}
+function comboBuscar(v){_combo.q=v;comboRender();const e=document.getElementById('cb-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}}
+function comboAgregar(pid){
+ const it=_combo.items.find(x=>x.productoId===pid);
+ if(it)it.cant=(parseFloat(it.cant)||0)+1;else _combo.items.push({productoId:pid,cant:1});
+ _combo.q='';comboRender();
+}
+function comboCant(i,v){const n=parseFloat(v);if(!(n>0)){_combo.items.splice(i,1);}else _combo.items[i].cant=n;comboRender();}
+function comboQuitar(i){_combo.items.splice(i,1);comboRender();}
+function comboGuardar(){
+ const nombre=(_combo.nombre||'').trim();
+ if(!nombre){alert('Poné un nombre al combo.');return;}
+ if(!_combo.items.length){alert('Agregá al menos un mueble.');return;}
+ const lista=getCombos(),obj={id:_combo.id||Date.now(),nombre,items:_combo.items,updatedAt:Date.now()};
+ const i=lista.findIndex(x=>x.id===obj.id);
+ if(i>=0)lista[i]=obj;else lista.push(obj);
+ DB.set('combos',lista);
+ document.getElementById('modal-combo')?.remove();
+ renderPrecios();
+}
+function comboEliminar(){
+ if(!confirm('¿Eliminar este combo? Los muebles de la lista no se tocan.'))return;
+ DB.set('combos',getCombos().filter(x=>x.id!==_combo.id));
+ document.getElementById('modal-combo')?.remove();
+ renderPrecios();
+}
+// En un presupuesto: entra como UN ítem (precio del combo) y sus materiales/horas pasan al Costeo, multiplicados por cantidad.
+function selProdTab(t){_selProd.modo=t;_selProd.id=null;selProdRender();}
+function selComboConfirmar(id){
+ const cb=getCombos().find(x=>x.id===id);if(!cb)return;
+ const cant=parseFloat(document.getElementById('sp-cant')?.value)||0,precio=parseFloat(document.getElementById('sp-precio')?.value)||0;
+ if(!(cant>0)){alert('Ingresá la cantidad');return;}
+ const costeo=!!document.getElementById('sp-costeo')?.checked;
+ document.getElementById('modal-sel-prod')?.remove();
+ const desc='Combo '+cb.nombre+' ('+comboDescripcion(cb)+')';
+ const pu=Math.round(precio*100)/100;
+ const vacia=[...document.querySelectorAll('#fp-items .tabla-fila')].find(f=>!(f.querySelector('.fpi-desc')?.value||'').trim()&&!(parseFloat(f.querySelector('.fpi-precio')?.value)||0));
+ if(vacia){vacia.querySelector('.fpi-desc').value=desc;vacia.querySelector('.fpi-cant').value=cant;vacia.querySelector('.fpi-precio').value=pu;calcPresup();}
+ else agregarFilaPresup({desc,cant,precio:pu});
+ if(!costeo)return;
+ const cfg=getCosteoCfg(),sinPrecio=[];let horas=0;
+ (cb.items||[]).forEach(it=>{
+  const p=getProductos().find(x=>x.id===it.productoId);if(!p)return;
+  const c=calcProducto(p,cfg),n=(parseFloat(it.cant)||0)*cant;
+  c.lineas.forEach(l=>{if(!l.material||!(l.pu>0)){sinPrecio.push(l.descripcion);return;}costeoSumarMaterial(l.material,l.cantidad*n,l.pu);});
+  horas+=c.horas*n;
+ });
+ const h=document.getElementById('fp-horas-est');
+ if(h)h.value=Math.round(((parseFloat(h.value)||0)+horas)*100)/100;
+ const mg=document.getElementById('ct-margen');
+ if(mg&&!mg.value)mg.value=cfg.margenCombo;
+ recalcularCosteoPresup();
+ if(sinPrecio.length)alert('Estos materiales no se sumaron al costeo porque no tienen precio en Materiales:\n• '+sinPrecio.join('\n• '));
+}
+
 function selProdLista(){
  const cont=document.getElementById('sp-lista');
  if(!cont)return;
@@ -6606,10 +6862,34 @@ function eliminarPagoFijo(id){
  DB.set('pagos_fijos',getPagosFijos().filter(p=>p.id!==id));
  renderFinanzas();
 }
+// ── Cuotas de tarjeta: cada cuota vence el día N (por defecto 10) del mes siguiente a la compra, y así cada mes ──
+// La fecha guardada en la compra es la de COMPRA; los vencimientos de cada cuota se calculan desde ahí.
+function tarjetaDiaVenc(){const d=parseInt(getFinCfg().diaVencTarjeta);return d>=1&&d<=28?d:10;}
+function tarjetaCuotaFecha(p,k){
+ const f=(p.vencimiento||hoy()).slice(0,10).split('-').map(Number);
+ const idx=f[0]*12+(f[1]-1)+k;
+ const y=Math.floor(idx/12),m=idx%12+1;
+ return y+'-'+String(m).padStart(2,'0')+'-'+String(tarjetaDiaVenc()).padStart(2,'0');
+}
+function tarjetaValorCuota(p,k){
+ const n=p.cuotasTotales||1,base=Math.round((p.monto||0)/n);
+ return k>=n?Math.max(0,(p.monto||0)-base*(n-1)):base; // la última absorbe el redondeo
+}
+// Cuotas que faltan pagar: [{k,fecha,monto}] (se tildan en orden, así que las pendientes son de cuotasPagadas+1 en adelante)
+function tarjetaCuotasPend(p){
+ const out=[],n=p.cuotasTotales||0,pag=(p.pagos||[]).length;
+ for(let k=pag+1;k<=n;k++)out.push({k,fecha:tarjetaCuotaFecha(p,k),monto:tarjetaValorCuota(p,k)});
+ return out;
+}
+function tarjetaSetDia(v){const d=parseInt(v);if(!(d>=1&&d<=28)){alert('Poné un día entre 1 y 28.');return;}const c=getFinCfg();c.diaVencTarjeta=d;setFinCfg(c);renderFinanzas();}
 function semaforoPago(p){
  if(p.estado==='Pagado')return'verde';
- // Una compra con tarjeta no "vence": lo que importa es si le quedan cuotas, no una fecha.
- if(p.cuotasTotales>0)return'amarillo';
+ if(p.cuotasTotales>0){
+  const c=tarjetaCuotasPend(p)[0];
+  if(!c)return'verde';
+  const dias=Math.floor((new Date(c.fecha+'T00:00:00').setHours(0,0,0,0)-new Date().setHours(0,0,0,0))/86400000);
+  return dias<0?'rojo':dias<=3?'amarillo':'verde';
+ }
  if(!p.vencimiento)return'amarillo';
  const hoyMs=new Date().setHours(0,0,0,0);
  const vMs=new Date(p.vencimiento).setHours(0,0,0,0);
@@ -7079,9 +7359,20 @@ function renderFinPagar(){
  if(cambios)DB.set('pagos_fijos',lista);
  const pendientes=lista.filter(p=>p.estado!=='Pagado');
  const movIdsFP=new Set(getMovimientos().map(m=>m.id));
- const total=pendientes.reduce((s,p)=>s+saldoPagoFijo(p,movIdsFP),0);
+ // Las compras en cuotas de tarjeta suman al total solo las cuotas que vencen hasta fin de este mes (incluye atrasadas);
+ // las cuotas de meses futuros se ven aparte, mes por mes, en la sección Tarjetas.
+ const finMesYM=hoy().slice(0,7);
+ let cuotasFuturas=0;
+ const total=pendientes.reduce((s,p)=>{
+  if(p.cuotasTotales>0){
+   const pend=tarjetaCuotasPend(p);
+   pend.forEach(c=>{if(c.fecha.slice(0,7)>finMesYM)cuotasFuturas+=c.monto;});
+   return s+pend.filter(c=>c.fecha.slice(0,7)<=finMesYM).reduce((a,c)=>a+c.monto,0);
+  }
+  return s+saldoPagoFijo(p,movIdsFP);
+ },0);
  let html=`<div style="background:var(--amarillo-cl);border-radius:12px;padding:14px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center">
- <span style="font-size:12px;font-weight:600;color:var(--amarillo)">Total a pagar</span>
+ <span style="font-size:12px;font-weight:600;color:var(--amarillo)">Total a pagar${cuotasFuturas>0?'<br><span style="font-weight:400;font-size:10px">hasta fin de este mes · cuotas futuras de tarjeta: '+fmt(cuotasFuturas)+'</span>':''}</span>
  <span style="font-family:'Playfair Display',serif;font-size:20px;font-weight:700;color:var(--amarillo)">${fmt(total)}</span>
  </div>
  <button class="btn btn-primary" style="width:100%;margin-bottom:14px" onclick="abrirFormPagoFijo(null)">＋ Agregar pago</button>`;
@@ -7112,6 +7403,13 @@ function renderFinPagar(){
   const saldoTotalCuotas=items.reduce((s,p)=>s+Math.max(0,(p.monto||0)-(p.pagos||[]).reduce((a,x)=>a+(x.monto||0),0)),0);
   html+=`<div style="background:var(--crema2);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;display:flex;justify-content:space-between"><span>Comprado este mes</span><span style="font-weight:700">${fmt(compradoEsteMes)}</span></div>
    <div style="background:var(--crema2);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;display:flex;justify-content:space-between"><span>Saldo total en cuotas pendientes</span><span style="font-weight:700;color:var(--rojo)">${fmt(saldoTotalCuotas)}</span></div>`;
+  const porMes={};
+  items.forEach(p=>tarjetaCuotasPend(p).forEach(c=>{const ym=c.fecha.slice(0,7);(porMes[ym]=porMes[ym]||{monto:0,n:0,venc:c.fecha});porMes[ym].monto+=c.monto;porMes[ym].n++;}));
+  const mesesK=Object.keys(porMes).sort();
+  if(mesesK.length)html+=`<div class="form-card" style="margin-bottom:10px"><h3>💳 A pagar por mes</h3>
+   ${mesesK.map(ym=>{const m=porMes[ym],atras=ym<ymHoy;const nom=new Date(ym+'-01T00:00:00').toLocaleDateString('es-AR',{month:'long',year:'numeric'});
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--crema2)"><div><div style="font-size:13px;font-weight:600;text-transform:capitalize">${nom}${atras?' · atrasado':ym===ymHoy?' · este mes':''}</div><div style="font-size:11px;color:var(--gris)">vence el ${fmtF(m.venc)} · ${m.n} cuota${m.n>1?'s':''}</div></div><span style="font-weight:700;font-size:14px;color:${atras?'var(--rojo)':'var(--marron2)'}">${fmt(m.monto)}</span></div>`;}).join('')}
+   <div class="form-row" style="margin-top:10px;margin-bottom:0"><label>Día de vencimiento de la tarjeta</label><input type="number" min="1" max="28" value="${tarjetaDiaVenc()}" onchange="tarjetaSetDia(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">La primera cuota vence ese día del mes siguiente a la compra.</div></div></div>`;
  }
  items.forEach(p=>{
  const sem=semaforoPago(p);
@@ -7126,9 +7424,9 @@ function renderFinPagar(){
  const esTarjeta=p.cuotasTotales>0;
  const cuotasPagadas=(p.pagos||[]).length;
  html+=`<div class="cobro-card" style="border-left-color:${semColor}">
- <div class="cobro-top"><span class="cobro-nombre" style="font-size:14px">${p.concepto}${empleado?' · '+gastoEsc(empleado.nombre):''}</span><span class="item-badge" style="background:${semColor}22;color:${semColor}">${p.vencimiento?fmtF(p.vencimiento):'Sin fecha'}</span></div>
- ${esTarjeta?`<p style="font-size:11px;color:var(--gris);margin:-4px 0 6px">${TIPOS_COMPRA_TARJETA[p.tipoCompra]?.emoji||''} ${TIPOS_COMPRA_TARJETA[p.tipoCompra]?.label||''} · Cuota ${Math.min(cuotasPagadas+1,p.cuotasTotales)} de ${p.cuotasTotales}</p>`:''}
- <div class="cobro-montos">${pagadoYa>0?`<div class="cobro-monto-item"><div class="cm-label">Pagado</div><div class="cm-val" style="color:var(--verde2)">${fmt(pagadoYa)}</div></div><div class="cobro-monto-item cm-saldo"><div class="cm-label">Saldo</div><div class="cm-val">${fmt(saldoPend)}</div></div>`:`<div class="cobro-monto-item cm-saldo"><div class="cm-label">Monto</div><div class="cm-val">${fmt(p.monto)}</div></div>`}</div>
+ <div class="cobro-top"><span class="cobro-nombre" style="font-size:14px">${p.concepto}${empleado?' · '+gastoEsc(empleado.nombre):''}</span><span class="item-badge" style="background:${semColor}22;color:${semColor}">${esTarjeta?(tarjetaCuotasPend(p)[0]?'Cuota vence '+fmtF(tarjetaCuotasPend(p)[0].fecha):'Sin cuotas'):(p.vencimiento?fmtF(p.vencimiento):'Sin fecha')}</span></div>
+ ${esTarjeta?`<p style="font-size:11px;color:var(--gris);margin:-4px 0 6px">${TIPOS_COMPRA_TARJETA[p.tipoCompra]?.emoji||''} ${TIPOS_COMPRA_TARJETA[p.tipoCompra]?.label||''} · Cuota ${Math.min(cuotasPagadas+1,p.cuotasTotales)} de ${p.cuotasTotales} · comprado el ${p.vencimiento?fmtF(p.vencimiento):'—'}</p>`:''}
+ <div class="cobro-montos">${esTarjeta?`<div class="cobro-monto-item cm-saldo"><div class="cm-label">Cuota a pagar</div><div class="cm-val">${tarjetaCuotasPend(p)[0]?fmt(tarjetaCuotasPend(p)[0].monto):fmt(0)}</div></div><div class="cobro-monto-item"><div class="cm-label">Saldo total</div><div class="cm-val">${fmt(saldoPend)}</div></div>`:pagadoYa>0?`<div class="cobro-monto-item"><div class="cm-label">Pagado</div><div class="cm-val" style="color:var(--verde2)">${fmt(pagadoYa)}</div></div><div class="cobro-monto-item cm-saldo"><div class="cm-label">Saldo</div><div class="cm-val">${fmt(saldoPend)}</div></div>`:`<div class="cobro-monto-item cm-saldo"><div class="cm-label">Monto</div><div class="cm-val">${fmt(p.monto)}</div></div>`}</div>
  <div class="cobro-actions">
  <button class="cobro-btn cobro-btn-pago" onclick="${empleado?`abrirModalRetiroPersonal(${empleado.id})`:`abrirPagoParcial(${p.id})`}">${esTarjeta?'☑️ Tildar cuota':empleado?'💰 Pagar (en Personal)':'💰 '+(pagadoYa>0?'Seguir pagando':'Pagar')}</button>
  <button class="cobro-btn cobro-btn-ver" onclick="abrirFormPagoFijo(${p.id})">✏️ Editar</button>
