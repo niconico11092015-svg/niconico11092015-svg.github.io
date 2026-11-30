@@ -1854,6 +1854,7 @@ function renderProducto(){
  if(prodEditId&&!p){irA('precios');return;}
  const d=p||{nombre:'',codigo:'',enLista:true,notas:'',receta:[{}],mano:[{operarios:1}]};
  prmIdx=0;prhIdx=0;if(!p)_dpNuevo=null;
+ _prFoto=p&&p.foto?p.foto:null;
  cont.innerHTML=`<div class="form-card"><h3>${p?'✏️ Producto':'💲 Nuevo producto'}</h3>
   <div class="form-row"><label>Nombre</label><input type="text" id="pr-nombre" value="${gastoEsc(d.nombre)}" placeholder="Ej: Alacena 120"></div>
   <div class="form-grid"><div class="form-row"><label>Código</label><input type="text" id="pr-codigo" value="${gastoEsc(d.codigo||'')}" placeholder="AL-120"></div>
@@ -1872,6 +1873,8 @@ function renderProducto(){
    <button class="add-row-btn" onclick="prhAgregarFila({operarios:1})">＋ Agregar tarea</button></div>
   <div class="form-card"><h3>💰 Costo y precios</h3><div id="pr-resumen"></div></div>
   ${p?`<div class="form-card"><h3>📌 Precio vigente</h3><div id="pr-vigente"></div></div>`:''}
+  <div class="form-card"><h3>📷 Foto de referencia</h3><div id="pr-foto-box"></div>
+   <label class="btn btn-azul" style="text-align:center;cursor:pointer;display:block;margin-top:8px">Subir o sacar foto<input type="file" accept="image/*" style="display:none" onchange="prFotoElegir(this)"></label></div>
   <div class="form-card"><h3>🧩 Despiece y plano</h3><p id="pr-dp-txt" style="font-size:12px;color:var(--gris);margin-bottom:10px">${p&&(p.despiece||[]).length?(p.despiece||[]).length+' pieza(s) cargadas.':'Todavía sin despiece.'} Listado de materiales y plano 2D.${p?'':' Se guarda junto con el producto.'}</p><button class="btn btn-azul" style="width:100%" onclick="abrirDespiece(${p?p.id:'null'})">Abrir despiece</button></div>
   <div class="btn-row" style="margin-bottom:24px">
    ${p?`<button class="btn btn-danger" onclick="eliminarProducto(${p.id})">🗑</button><button class="btn btn-secondary" onclick="duplicarProducto(${p.id})">Duplicar</button>`:''}
@@ -1881,6 +1884,23 @@ function renderProducto(){
  (d.receta&&d.receta.length?d.receta:[{}]).forEach(l=>prmAgregarFila(l));
  (d.mano&&d.mano.length?d.mano:[{operarios:1}]).forEach(x=>prhAgregarFila(x));
  recalcProducto();
+ prFotoPintar();
+}
+function prFotoPintar(){
+ const b=document.getElementById('pr-foto-box');if(!b)return;
+ b.innerHTML=_prFoto?`<img src="${_prFoto}" style="width:100%;border-radius:10px"><button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick="_prFoto=null;prFotoPintar()">Quitar foto</button>`:'<p style="font-size:12px;color:var(--gris)">Sin foto. Se guarda achicada junto con el producto.</p>';
+}
+// Achica la foto (máx. 900 px, JPG) para no hacer pesada la base de datos.
+function prFotoElegir(input){
+ const f=input.files&&input.files[0];if(!f)return;
+ const rd=new FileReader();
+ rd.onload=e=>{const im=new Image();im.onload=()=>{
+  const k=Math.min(1,900/Math.max(im.width,im.height)),c=document.createElement('canvas');
+  c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+  c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+  _prFoto=c.toDataURL('image/jpeg',0.7);prFotoPintar();};
+  im.onerror=()=>alert('No se pudo leer la imagen.');im.src=e.target.result;};
+ rd.readAsDataURL(f);input.value='';
 }
 function prmAgregarFila(d){
  d=d||{};
@@ -1977,6 +1997,7 @@ function guardarProducto(){
  if(d.profundidad>0)p.profundidad=d.profundidad;else delete p.profundidad;
  if(d.descripcionBreve)p.descripcionBreve=d.descripcionBreve;else delete p.descripcionBreve;
  if(!prev&&_dpNuevo&&_dpNuevo.length){p.despiece=_dpNuevo;}
+ if(_prFoto)p.foto=_prFoto;else delete p.foto;
  _dpNuevo=null;
  const idx=prev?lista.findIndex(x=>x.id===prodEditId):-1;
  if(idx>=0)lista[idx]=p;else lista.push(p);
@@ -1989,6 +2010,7 @@ function guardarProducto(){
 // Cada pieza: {n nombre, c cantidad, l largo mm, a ancho mm, e espesor mm, m material}. Las medidas las cargás vos: el sistema no inventa ninguna.
 const DP_MATS={Pino:{t:[3000,1200]},Melamina:{t:[2600,1830]},MDF:{t:[2600,1830]},Terciado:{t:[2440,1220]},Otro:{t:null}};
 let _dp={id:null,piezas:[],tab:'piezas'};
+let _prFoto=null; // foto de referencia del producto abierto (JPG achicado)
 let _dpNuevo=null; // despiece de un producto que todavía no se guardó
 function dpProducto(id){
  if(id)return getProductos().find(x=>x.id===id)||null;
@@ -2020,6 +2042,7 @@ function dpLeer(){
   x.n=f.querySelector('.dp-n').value;x.c=dpNum(f.querySelector('.dp-c').value)||1;
   x.l=dpNum(f.querySelector('.dp-l').value);x.a=dpNum(f.querySelector('.dp-a').value);
   x.e=dpNum(f.querySelector('.dp-e').value);x.m=f.querySelector('.dp-m').value;
+  x.g=dpNum(f.querySelector('.dp-g').value);x.o=f.querySelector('.dp-o').value.trim();
  });
 }
 function dpTab(t){dpLeer();_dp.tab=t;dpRender();}
@@ -2036,7 +2059,9 @@ function dpRender(){
     <div><div style="font-size:9px;color:var(--gris)">Largo</div><input type="number" class="dp-l" value="${x.l||''}"></div>
     <div><div style="font-size:9px;color:var(--gris)">Ancho</div><input type="number" class="dp-a" value="${x.a||''}"></div>
     <div><div style="font-size:9px;color:var(--gris)">Espesor</div><input type="number" class="dp-e" value="${x.e||''}"></div></div>
-   <select class="dp-m" style="margin-top:6px;width:100%">${Object.keys(DP_MATS).map(m=>`<option${(x.m||'Pino')===m?' selected':''}>${m}</option>`).join('')}</select></div>`).join('')+`</div>
+   <select class="dp-m" style="margin-top:6px;width:100%">${Object.keys(DP_MATS).map(m=>`<option${(x.m||'Pino')===m?' selected':''}>${m}</option>`).join('')}</select>
+   <div style="display:grid;grid-template-columns:90px 1fr;gap:6px;margin-top:6px"><div><div style="font-size:9px;color:var(--gris)">Ángulo de corte (°)</div><input type="number" class="dp-g" value="${x.g||''}" placeholder="0"></div>
+    <div><div style="font-size:9px;color:var(--gris)">Observaciones (media madera, encastre, curva…)</div><input type="text" class="dp-o" value="${gastoEsc(x.o||'')}"></div></div></div>`).join('')+`</div>
   <button class="add-row-btn" onclick="dpAgregar()">＋ Agregar pieza</button>
   <button class="add-row-btn" style="margin-top:6px" onclick="dpCargarBajoMesada()">⚙️ Cargar Bajo Mesada 1400 (motor HitHub)</button>`;
  } else if(_dp.tab==='mat'){
@@ -2102,11 +2127,15 @@ function dpPlanoHtml(p){
   sorted.forEach(x=>{
    const w=Math.max(x.l,x.a)*k,hh=Math.min(x.l,x.a)*k;
    if(x0+w>300+mg&&x0>mg){x0=mg;y0+=rowH+gap+12;rowH=0;}
-   items+=`<rect x="${x0}" y="${y0}" width="${w}" height="${hh}" fill="#f7efe2" stroke="#5a3a1e"/><text x="${x0+2}" y="${y0+hh+10}" font-size="8" fill="#333">${gastoEsc((x.c>1?x.c+'× ':'')+(x.n||'pieza'))} ${Math.max(x.l,x.a)}×${Math.min(x.l,x.a)}</text>`;
+   items+=`<rect x="${x0}" y="${y0}" width="${w}" height="${hh}" fill="#f7efe2" stroke="#5a3a1e"/><text x="${x0+2}" y="${y0+hh+10}" font-size="8" fill="#333">${gastoEsc((x.c>1?x.c+'× ':'')+(x.n||'pieza'))} ${Math.max(x.l,x.a)}×${Math.min(x.l,x.a)}${x.g?' ∠'+x.g+'°':''}</text>`;
    x0+=w+gap;rowH=Math.max(rowH,hh);
   });
   h+=`<div style="font-size:11px;font-weight:600;margin:6px 0 2px">Piezas a escala</div><svg viewBox="0 0 ${300+mg*2} ${y0+rowH+mg+14}" style="width:100%;background:#fff;border-radius:8px">${items}</svg>`;
  }
+ const conNota=_dp.piezas.filter(x=>x.o||x.g);
+ if(conNota.length)h+=`<div style="font-size:11px;font-weight:600;margin:10px 0 2px">Notas de fabricación</div>`+conNota.map(x=>`<div style="font-size:11px;padding:3px 0;border-bottom:1px solid var(--crema2)"><b>${gastoEsc(x.n||'pieza')}</b>${x.g?' · corte a '+x.g+'°':''}${x.o?' · '+gastoEsc(x.o):''}</div>`).join('');
+ const foto=_dp.id?(getProductos().find(q=>q.id===_dp.id)||{}).foto:_prFoto;
+ if(foto)h=`<div style="font-size:11px;font-weight:600;margin-bottom:2px">Foto de referencia</div><img src="${foto}" style="width:100%;border-radius:8px;margin-bottom:10px">`+h;
  return h;
 }
 function duplicarProducto(id){
@@ -4360,7 +4389,7 @@ function guardarPresupInterno(num){
  if(negativos.length)alert('✅ Se descontó el stock de los materiales de este presupuesto.\n\n⚠️ Estos quedaron en negativo — conviene comprarlos antes de arrancar:\n'+negativos.join('\n'));
  }catch(e){console.warn('No se pudo descontar el stock:',e);}
  }
- if(estado==='Aprobado'&&!obj.otId){
+ if(estado==='Aprobado'&&!otVinculada(obj)){
  // MOD 5: creación automática de OT, sin depender de confirm() del navegador (fallaba en modo app instalada)
  try{
  crearOTdesdePresup(obj);
@@ -4391,7 +4420,40 @@ function totalFinalPresup(p){
  if(p.condPago==='credito'&&p.cuotasCredito?.length)return p.cuotasCredito.reduce((s,c)=>s+montoCuota(c),0);
  return p.total||0;
 }
+// La Orden de Trabajo de un presupuesto se busca por su vínculo (otId) y también por presupId: así, si la OT se borró o el vínculo
+// quedó roto, al volver a "crearla" se recupera la MISMA orden (de la lista o de la Papelera) en vez de duplicarla.
+function otVinculada(presup){
+ const l=DB.get('ordenes')||[];
+ return l.find(o=>o.id===presup.otId)||l.find(o=>o.presupId===presup.id)||null;
+}
+function otEnPapelera(presup){
+ return (DB.get('papelera')||[]).find(x=>x.tipo==='ordenes'&&x.data&&(x.data.presupId===presup.id||x.itemId===presup.otId))||null;
+}
 function crearOTdesdePresup(presup){
+ // ¿Ya existe (o se borró) la OT de este presupuesto? Se actualiza esa misma, sin duplicar.
+ let existente=otVinculada(presup),restaurada=false;
+ if(!existente){
+  const pap=otEnPapelera(presup);
+  if(pap){
+   const l=DB.get('ordenes');l.push(pap.data);DB.set('ordenes',l);
+   DB.set('papelera',DB.get('papelera').filter(x=>x.id!==pap.id));
+   existente=pap.data;restaurada=true;
+  }
+ }
+ if(existente){
+  const lista=DB.get('ordenes'),i=lista.findIndex(o=>o.id===existente.id);
+  const d=presup.items&&presup.items.length>0?presup.items.map(x=>x.desc).filter(Boolean).join(', '):presup.desc;
+  // Se actualizan los datos que vienen del presupuesto; seña, pagos, fechas, operario y demás de la OT se conservan.
+  Object.assign(lista[i],{presupId:presup.id,presupOrigen:presup.nombreArchivo,apellido:presup.apellido,nombre:presup.nombre,desc:d||presup.desc,
+   costo:totalFinalPresup(presup),materiales:presup.items?presup.items.map(x=>`${x.cant}x ${x.desc}`).join('\n'):lista[i].materiales,updatedAt:Date.now()});
+  DB.set('ordenes',lista);
+  const listaP=DB.get('presupuestos'),ip=listaP.findIndex(p=>p.id===presup.id);
+  if(ip>=0){listaP[ip].otId=existente.id;DB.set('presupuestos',listaP);}
+  volverDeForm();actualizarStats();
+  setTimeout(()=>{irA('ordenes');setTimeout(()=>verDetalle('ordenes',existente.id),300);},300);
+  alert((restaurada?'✅ La Orden de Trabajo estaba eliminada: se recuperó la misma (con su seña y pagos).':'✅ Este presupuesto ya tenía su Orden de Trabajo: se actualizó la misma, sin duplicar.'));
+  return;
+ }
  const num=DB.nextNum('ordenes');
  const desc=presup.items&&presup.items.length>0?presup.items.map(i=>i.desc).filter(Boolean).join(', '):presup.desc;
  const obj={id:DB.nuevoId(),num,fecha:hoy(),apellido:presup.apellido,nombre:presup.nombre,desc:desc||presup.desc,tel:presup.tel||'',operario:'',entrega:'',medidas:'',materiales:presup.items?presup.items.map(i=>`${i.cant}x ${i.desc}`).join('\n'):'',instrucciones:'',costo:totalFinalPresup(presup),senia:0,pagosOT:[],prioridad:presup.prioridad||'Normal',estado:'Pendiente',notas:presup.condPago==='credito'?'💳 Venta con Crédito de la Casa':'',presupOrigen:presup.nombreArchivo,presupId:presup.id,clienteId:presup.clienteId||buscarOCrearCliente(presup.apellido,presup.nombre,presup.tel),nombreArchivo:nomArchivo('ordenes',num,presup.apellido,presup.nombre,desc),imagen:'',createdAt:Date.now(),updatedAt:Date.now()};
@@ -4807,11 +4869,12 @@ function verDetalle(tipo,id){
  if(item.instrucciones)html+=`<div class="form-card"><h3>📋 Instrucciones especiales</h3><p style="font-size:13px;color:var(--gris);white-space:pre-line">${item.instrucciones}</p></div>`;
  if(item.notas)html+=`<div class="form-card"><h3>📝 Notas</h3><p style="font-size:13px;color:var(--gris)">${item.notas}</p></div>`;
  if(item.imagen)html+=`<div class="form-card"><h3>📷 Plano / Imagen</h3><img src="${item.imagen}" style="width:100%;max-height:300px;object-fit:cover;border-radius:10px"></div>`;
- if(item.estado==='Aprobado'&&!item.otId){
+ if(item.estado==='Aprobado'&&!otVinculada(item)){
+ const enPap=!!otEnPapelera(item);
  html+=`<div class="form-card" style="background:var(--amarillo-cl);border:1px solid var(--amarillo)">
       <h3>⚠️ Sin Orden de Trabajo</h3>
-      <p style="font-size:13px;color:var(--marron2);margin-bottom:10px">Este presupuesto está Aprobado pero todavía no tiene una Orden de Trabajo vinculada.</p>
-      <button class="btn btn-primary" style="width:100%" onclick="crearOTdesdePresup(DB.get('presupuestos').find(p=>p.id===${id})); actualizarStats();">🔧 Crear Orden de Trabajo ahora</button>
+      <p style="font-size:13px;color:var(--marron2);margin-bottom:10px">${enPap?'La Orden de Trabajo de este presupuesto fue eliminada, pero está en la Papelera: se puede recuperar tal cual (con su seña y pagos).':'Este presupuesto está Aprobado pero todavía no tiene una Orden de Trabajo vinculada.'}</p>
+      <button class="btn btn-primary" style="width:100%" onclick="crearOTdesdePresup(DB.get('presupuestos').find(p=>p.id===${id})); actualizarStats();">${enPap?'♻️ Recuperar la Orden de Trabajo':'🔧 Crear Orden de Trabajo ahora'}</button>
     </div>`;
  }
  }
