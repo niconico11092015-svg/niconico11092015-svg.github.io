@@ -1853,7 +1853,7 @@ function renderProducto(){
  const p=prodEditId?getProductos().find(x=>x.id===prodEditId):null;
  if(prodEditId&&!p){irA('precios');return;}
  const d=p||{nombre:'',codigo:'',enLista:true,notas:'',receta:[{}],mano:[{operarios:1}]};
- prmIdx=0;prhIdx=0;if(!p)_dpNuevo=null;
+ prmIdx=0;prhIdx=0;if(!p){_dpNuevo=null;_dpNuevoMat=null;}
  _prFoto=p&&p.foto?p.foto:null;
  cont.innerHTML=`<div class="form-card"><h3>${p?'✏️ Producto':'💲 Nuevo producto'}</h3>
   <div class="form-row"><label>Nombre</label><input type="text" id="pr-nombre" value="${gastoEsc(d.nombre)}" placeholder="Ej: Alacena 120"></div>
@@ -1910,6 +1910,7 @@ function prmAgregarFila(d){
  const div=document.createElement('div');
  div.className='prm-fila';div.id='prm-'+i;div.style.cssText='margin-bottom:8px';
  if(d.materialId!=null)div.dataset.materialId=d.materialId;
+ if(d.dp)div.dataset.dp=d.dp;
  div.innerHTML=`<div style="display:flex;gap:6px;align-items:center">
   <input type="text" class="prm-nombre" placeholder="Buscar material..." value="${gastoEsc(d.descripcion||'')}" oninput="prmSugerir(${i})" onfocus="prmSugerir(${i})" onblur="setTimeout(cerrarSugerenciasBox,150)" style="flex:1">
   <button type="button" class="del-btn" onclick="prmQuitar('prm-${i}')">✕</button></div>
@@ -1944,7 +1945,7 @@ function leerProductoDOM(){
  const num=id=>parseFloat(document.getElementById(id)?.value)||0;
  const receta=[...document.querySelectorAll('#pr-mats .prm-fila')].map(f=>({
   descripcion:f.querySelector('.prm-nombre').value.trim(),cantidad:parseFloat(f.querySelector('.prm-cant').value)||0,
-  materialId:f.dataset.materialId?Number(f.dataset.materialId):null})).filter(l=>l.descripcion||l.cantidad);
+  materialId:f.dataset.materialId?Number(f.dataset.materialId):null,...(f.dataset.dp?{dp:f.dataset.dp}:{})})).filter(l=>l.descripcion||l.cantidad);
  const mano=[...document.querySelectorAll('#pr-mo .prh-fila')].map(f=>({
   proceso:f.querySelector('.prh-proceso').value.trim(),horas:parseFloat(f.querySelector('.prh-horas').value)||0,
   operarios:parseFloat(f.querySelector('.prh-op').value)||0})).filter(x=>x.horas>0);
@@ -1998,6 +1999,7 @@ function guardarProducto(){
  if(d.descripcionBreve)p.descripcionBreve=d.descripcionBreve;else delete p.descripcionBreve;
  if(!prev&&_dpNuevo&&_dpNuevo.length){p.despiece=_dpNuevo;}
  if(_prFoto)p.foto=_prFoto;else delete p.foto;
+ if(!prev&&_dpNuevoMat)p.despMat=_dpNuevoMat;
  _dpNuevo=null;
  const idx=prev?lista.findIndex(x=>x.id===prodEditId):-1;
  if(idx>=0)lista[idx]=p;else lista.push(p);
@@ -2009,7 +2011,8 @@ function guardarProducto(){
 // Se guarda en el propio producto como p.despiece (campo nuevo y opcional; no cambia receta, costos ni precios).
 // Cada pieza: {n nombre, c cantidad, l largo mm, a ancho mm, e espesor mm, m material}. Las medidas las cargás vos: el sistema no inventa ninguna.
 const DP_MATS={Pino:{t:[3000,1200]},Melamina:{t:[2600,1830]},MDF:{t:[2600,1830]},Terciado:{t:[2440,1220]},Otro:{t:null}};
-let _dp={id:null,piezas:[],tab:'piezas'};
+let _dp={id:null,piezas:[],tab:'piezas',merma:{},mapa:{},mermaTodos:''};
+let _dpNuevoMat=null;
 let _prFoto=null; // foto de referencia del producto abierto (JPG achicado)
 let _dpNuevo=null; // despiece de un producto que todavía no se guardó
 function dpProducto(id){
@@ -2019,7 +2022,8 @@ function dpProducto(id){
 }
 function abrirDespiece(id){
  const p=dpProducto(id);if(!p)return;
- _dp={id,piezas:JSON.parse(JSON.stringify(id?(p.despiece||[]):(_dpNuevo||[]))),tab:'piezas'};
+ const dm=(id?p.despMat:_dpNuevoMat)||{};
+ _dp={id,piezas:JSON.parse(JSON.stringify(id?(p.despiece||[]):(_dpNuevo||[]))),tab:'piezas',merma:Object.assign({},dm.merma||{}),mapa:Object.assign({},dm.mapa||{}),mermaTodos:dm.mermaTodos||''};
  document.getElementById('modal-despiece')?.remove();
  const ov=document.createElement('div');ov.className='modal-overlay';ov.id='modal-despiece';
  ov.innerHTML='<div class="modal-box" id="dp-box" style="max-height:92vh;overflow-y:auto"></div>';
@@ -2071,8 +2075,21 @@ function dpRender(){
  } else if(_dp.tab==='mat'){
   dpLeer();
   const L=dpListado(_dp.piezas.filter(x=>x.l>0&&x.a>0));
-  body=L.length?L.map(o=>`<div class="res-row"><span class="rl"><b>${gastoEsc(o.k)}</b><br><span style="font-size:10px">${o.piezas} pieza(s)${o.tabla?' · tablero '+o.tabla[0]+'×'+o.tabla[1]:''}</span></span><span class="rv">${(Math.round(o.m2*1000)/1000).toFixed(3)} m²${o.placas!==null?'<br><span style="font-size:10px;font-weight:400">= '+o.placas.toFixed(2)+' tableros</span>':''}</span></div>`).join('')+
-   `<p style="font-size:10px;color:var(--gris);margin-top:8px">Los m² son exactos de las piezas. "Tableros" es solo la división por la superficie del tablero, sin desperdicio ni optimización de cortes (eso lo calcula el optimizador de cortes).</p>`
+  const cat=dpCatalogoM2();
+  body=L.length?`<div class="form-row"><label>Desperdicio para todos (%)</label><input type="number" min="0" step="0.5" value="${_dp.mermaTodos}" placeholder="0" onchange="dpMermaTodos(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">Se suma a los m² exactos. Podés ajustarlo en cada material.</div></div>`+
+   L.map((o,gi)=>{
+    const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),tot=o.m2*(1+pct/100),sel=_dp.mapa[o.k],mat=sel?cat.find(m=>m.id===sel):null;
+    const sug=cat.filter(m=>dpSugiere(m,o)),otros=cat.filter(m=>!dpSugiere(m,o));
+    const opt=m=>`<option value="${m.id}"${m.id===sel?' selected':''}>${gastoEsc(m.descripcion)}</option>`;
+    return `<div style="background:var(--crema);border-radius:10px;padding:10px;margin-bottom:8px">
+     <div style="font-size:13px;font-weight:700">${gastoEsc(o.k)} <span style="font-weight:400;font-size:11px;color:var(--gris)">· ${o.piezas} pieza(s)</span></div>
+     <div class="res-row"><span class="rl">Superficie exacta</span><span class="rv">${(Math.round(o.m2*1000)/1000).toFixed(3)} m²</span></div>
+     <div class="form-grid"><div class="form-row"><label>Desperdicio (%)</label><input type="number" min="0" step="0.5" value="${pct}" onchange="dpMerma(${gi},this.value)"></div>
+      <div class="form-row"><label>A usar (m²)</label><input type="text" readonly value="${(Math.round(tot*1000)/1000).toFixed(3)}"></div></div>
+     <div class="form-row" style="margin-bottom:0"><label>Material de la lista de Materiales</label><select onchange="dpMapa(${gi},this.value)"><option value="">— elegir —</option>${sug.length?'<optgroup label="Sugeridos">'+sug.map(opt).join('')+'</optgroup>':''}<optgroup label="Todos los materiales en m²">${otros.map(opt).join('')}</optgroup></select></div>
+     ${mat?`<div style="font-size:11px;color:var(--gris);margin-top:4px">${fmt(precioUsoMaterial(mat))} por m² · costo estimado <b>${fmt(precioUsoMaterial(mat)*tot)}</b></div>`:'<div style="font-size:11px;color:var(--naranja);margin-top:4px">Elegí el material para pasarlo a la lista del producto.</div>'}</div>`;}).join('')+
+   `<button class="btn btn-primary" style="width:100%;margin-top:6px" onclick="dpPasarAMateriales()">📥 Pasar a Materiales del producto</button>
+    <p style="font-size:10px;color:var(--gris);margin-top:8px">Pasa los m² con desperdicio a la tabla de Materiales del producto (solo materiales que se compran por m²). Si lo volvés a pasar, actualiza esas mismas filas, no las duplica. Después tocá Guardar en el producto.</p>`
    :'<p style="font-size:12px;color:var(--gris);text-align:center;padding:16px">Cargá piezas con largo y ancho para ver el listado.</p>';
  } else {
   dpLeer();body=dpPlanoHtml(p);
@@ -2162,6 +2179,45 @@ function dpHojaTaller(){
   <h2 style="font-size:14px;margin:14px 0 4px">Plano</h2>${plano}</div>`;
  imprimirConIframe(html);
 }
+// ── Del despiece a la lista de Materiales del producto (m² + desperdicio) ──
+function dpCatalogoM2(){
+ const vistos={},out=[];
+ getMateriales().filter(m=>/^m(²|2)$/i.test(String(m.unidad||'').trim())).sort((a,b)=>b.id-a.id).forEach(m=>{const k=normalizarNombreMaterial(m.descripcion);if(!vistos[k]){vistos[k]=1;out.push(m);}});
+ return out.sort((a,b)=>a.descripcion.localeCompare(b.descripcion));
+}
+function dpSugiere(m,o){
+ const n=String(m.descripcion||'').toLowerCase().replace(',','.'),t=String(o.mat||'').toLowerCase(),e=o.e;
+ const tipoOk=t==='otro'||n.indexOf(t==='melamina'?'mel':t)>=0;
+ const espOk=!e||n.indexOf(e+'mm')>=0||n.indexOf(e+' mm')>=0||new RegExp('\\b'+e+'\\b').test(n);
+ return tipoOk&&espOk;
+}
+function dpGrupos(){return dpListado(_dp.piezas.filter(x=>x.l>0&&x.a>0));}
+function dpMermaTodos(v){dpLeer();_dp.mermaTodos=v;_dp.merma={};dpRender();}
+function dpMerma(gi,v){dpLeer();const o=dpGrupos()[gi];if(o)_dp.merma[o.k]=parseFloat(v)||0;dpRender();}
+function dpMapa(gi,v){dpLeer();const o=dpGrupos()[gi];if(o){if(v)_dp.mapa[o.k]=Number(v);else delete _dp.mapa[o.k];}dpRender();}
+function dpPasarAMateriales(){
+ dpLeer();
+ const cont=document.getElementById('pr-mats');
+ if(!cont){alert('Abrí el despiece desde la pantalla del producto.');return;}
+ const L=dpGrupos(),cat=dpCatalogoM2();
+ let n=0;const sin=[];
+ L.forEach(o=>{
+  const mat=cat.find(m=>m.id===_dp.mapa[o.k]);
+  if(!mat){sin.push(o.k);return;}
+  const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),cant=Math.round(o.m2*(1+pct/100)*1000)/1000;
+  const fila=[...cont.querySelectorAll('.prm-fila')].find(f=>f.dataset.dp===o.k);
+  if(fila){fila.dataset.materialId=mat.id;fila.querySelector('.prm-nombre').value=mat.descripcion;fila.querySelector('.prm-cant').value=cant;}
+  else{
+   const vacia=[...cont.querySelectorAll('.prm-fila')].find(f=>!f.querySelector('.prm-nombre').value.trim()&&!(parseFloat(f.querySelector('.prm-cant').value)||0));
+   if(vacia){vacia.dataset.materialId=mat.id;vacia.dataset.dp=o.k;vacia.querySelector('.prm-nombre').value=mat.descripcion;vacia.querySelector('.prm-cant').value=cant;}
+   else prmAgregarFila({descripcion:mat.descripcion,cantidad:cant,materialId:mat.id,dp:o.k});
+  }
+  n++;
+ });
+ recalcProducto();
+ document.getElementById('modal-despiece')?.remove();
+ alert((n?'✅ Se pasaron '+n+' material(es) a la lista del producto (con desperdicio).':'No se pasó ningún material.')+(sin.length?'\n\nQuedaron sin material elegido: '+sin.join(', ')+'.':'')+(n?'\n\nTocá Guardar en el producto para confirmar.':''));
+}
 function dpAgregar(){dpLeer();_dp.piezas.push({n:'',c:1,l:0,a:0,e:18,m:'Pino'});dpRender();}
 function dpQuitar(i){dpLeer();_dp.piezas.splice(i,1);dpRender();}
 function dpCargarBajoMesada(){
@@ -2179,13 +2235,14 @@ function dpGuardar(){
  const limpias=_dp.piezas.filter(x=>x.n||x.l||x.a);
  if(limpias.some(x=>!(x.l>0&&x.a>0))){alert('Hay piezas sin largo o sin ancho. Completalas o quitalas.');return;}
  if(!_dp.id){
-  _dpNuevo=limpias.length?limpias:null;
+  _dpNuevo=limpias.length?limpias:null;_dpNuevoMat={merma:_dp.merma,mapa:_dp.mapa,mermaTodos:_dp.mermaTodos};
   document.getElementById('modal-despiece')?.remove();
   const t=document.getElementById('pr-dp-txt');if(t)t.textContent=(limpias.length?limpias.length+' pieza(s) cargadas. Se guardan al tocar Guardar en el producto.':'Todavía sin despiece.');
   return;
  }
  const lista=getProductos(),p=lista.find(x=>x.id===_dp.id);if(!p)return;
  if(limpias.length)p.despiece=limpias;else delete p.despiece;
+ p.despMat={merma:_dp.merma,mapa:_dp.mapa,mermaTodos:_dp.mermaTodos};
  p.updatedAt=Date.now();
  DB.set('productos',lista);
  document.getElementById('modal-despiece')?.remove();
@@ -3471,6 +3528,17 @@ function imprimirConIframe(html){
 }
 
 
+// Despiece de la Orden de Trabajo: se lee del presupuesto vinculado (siempre actualizado).
+function despieceDeOT(ot){
+ const pr=(DB.get('presupuestos')||[]).find(x=>x.id===ot.presupId||x.otId===ot.id);
+ return((pr&&pr.costeo&&pr.costeo.despiece)||[]).filter(d=>d.pieza||d.largo||d.ancho||d.obs);
+}
+function despieceOTHtml(ot,pdf){
+ const L=despieceDeOT(ot);if(!L.length)return'';
+ const med=d=>(d.largo||'—')+' × '+(d.ancho||'—')+' '+(d.unidad||'cm');
+ if(pdf)return`<h3 style="margin:20px 0 10px;font-size:14px;color:#4A2C0A;border-bottom:2px solid #EDD8BC;padding-bottom:6px">✂️ Despiece</h3><table><thead><tr><th>Pieza</th><th>Largo × Ancho</th><th style="text-align:right">Cant.</th><th>Material</th><th>Observación</th></tr></thead><tbody>${L.map(d=>`<tr><td>${gastoEsc(d.pieza||'')}</td><td>${med(d)}</td><td style="text-align:right">${d.cantidad||''}</td><td>${gastoEsc(d.descripcion||'')}</td><td>${gastoEsc(d.obs||'')}</td></tr>`).join('')}</tbody></table>`;
+ return`<div class="form-card"><h3>✂️ Despiece</h3>${L.map(d=>`<div style="padding:8px 0;border-bottom:1px solid var(--crema2,#eee)"><div style="display:flex;justify-content:space-between;gap:8px"><b>${gastoEsc(d.pieza||'(sin nombre)')}</b><span style="font-weight:600">${d.cantidad?d.cantidad+' u.':''}</span></div><div style="font-size:13px">${med(d)}</div>${d.descripcion?`<div style="font-size:11px;color:var(--gris)">${gastoEsc(d.descripcion)}</div>`:''}${d.obs?`<div style="font-size:12px;color:var(--naranja)">📝 ${gastoEsc(d.obs)}</div>`:''}</div>`).join('')}</div>`;
+}
 function pdfOT(otId){
  const ot=DB.get('ordenes').find(o=>o.id===otId);
  if(!ot)return;
@@ -3494,6 +3562,7 @@ function pdfOT(otId){
  ${ot.prioridad?`<div class="field"><label>Prioridad</label><span>${ot.prioridad}</span></div>`:''}
     </div>
  ${ot.materiales?`<div style="margin:12px 0"><strong style="font-size:12px">Materiales:</strong><p style="font-size:12px;color:#666;white-space:pre-line;margin-top:4px">${ot.materiales}</p></div>`:''}
+ ${despieceOTHtml(ot,true)}
  ${ot.instrucciones?`<div style="margin:12px 0"><strong style="font-size:12px">Instrucciones especiales:</strong><p style="font-size:12px;color:#666;white-space:pre-line;margin-top:4px">${ot.instrucciones}</p></div>`:''}
  ${ot.notas?`<p style="font-size:12px;color:#888;margin:8px 0">${ot.notas}</p>`:''}
  ${ot.presupOrigen?`<p style="font-size:11px;color:#aaa">Presupuesto origen: ${ot.presupOrigen}</p>`:''}
@@ -3707,7 +3776,7 @@ function buildFormPresup(num,item){
     </div>
     <div class="form-row"><label>Notas de producción</label><textarea id="fp-notas-prod" placeholder="Procesos especiales, materiales difíciles, detalles técnicos...">${v('notasProduccion')}</textarea></div>
   </div>
-  <div class="ficha-section">
+  <div class="ficha-section" style="display:none"><!-- Ficha técnica interna: oculta (no se usa); se conserva por datos viejos -->
     <div class="ficha-badge">🔒 Ficha técnica interna</div>
     <h3>📐 Despiece</h3><div id="ft-piezas"></div>
     <button class="ficha-add" onclick="agregarFichaTag('piezas')">＋ Pieza (Laterales 1000x400mm...)</button>
@@ -3721,9 +3790,9 @@ function buildFormPresup(num,item){
   <div class="form-card" style="border-left:4px solid var(--azul);background:var(--crema)">
     <h3>✂️ Despiece <span style="font-size:10px;font-weight:400;color:var(--gris);text-transform:none">(tableros/placas cortados a medida)</span></h3>
     <div style="overflow-x:auto">
-    <div style="min-width:460px">
-    <div class="tabla-header" style="grid-template-columns:140px 55px 55px 45px 45px 70px 60px 26px;font-size:10px">
-      <span>Material</span><span>Largo</span><span>Ancho</span><span>Un.</span><span>Cant</span><span>$/u.</span><span>Subtotal</span><span></span>
+    <div style="min-width:700px">
+    <div class="tabla-header" style="grid-template-columns:100px 140px 55px 55px 45px 45px 70px 60px 130px 26px;font-size:10px">
+      <span>Pieza</span><span>Material</span><span>Largo</span><span>Ancho</span><span>Un.</span><span>Cant</span><span>$/u.</span><span>Subtotal</span><span>Observación</span><span></span>
     </div>
     <div id="ct-despiece"></div>
     </div>
@@ -4035,15 +4104,17 @@ function agregarFilaDespiece(data){
  const d=data||{};
  const div=document.createElement('div');
  div.className='tabla-fila'; div.id=`ctp-${i}`;
- div.style.cssText='display:grid;grid-template-columns:140px 55px 55px 45px 45px 70px 60px 26px;gap:6px;align-items:center;margin-bottom:6px';
+ div.style.cssText='display:grid;grid-template-columns:100px 140px 55px 55px 45px 45px 70px 60px 130px 26px;gap:6px;align-items:center;margin-bottom:6px';
  if(d.materialId!=null)div.dataset.materialId=d.materialId;
- div.innerHTML=`<input type="text" class="ctp-nombre" placeholder="Buscar placa..." value="${(d.descripcion||'').replace(/"/g,'&quot;')}" oninput="mostrarSugerenciasDespiece(${i});delete document.getElementById('ctp-${i}').dataset.materialId;recalcularCosteoPresup()" onfocus="mostrarSugerenciasDespiece(${i})" onblur="setTimeout(cerrarSugerenciasBox,150)">
+ div.innerHTML=`<input type="text" class="ctp-pieza" placeholder="Ej: Lateral" value="${(d.pieza||'').replace(/"/g,'&quot;')}">
+    <input type="text" class="ctp-nombre" placeholder="Buscar placa..." value="${(d.descripcion||'').replace(/"/g,'&quot;')}" oninput="mostrarSugerenciasDespiece(${i});delete document.getElementById('ctp-${i}').dataset.materialId;recalcularCosteoPresup()" onfocus="mostrarSugerenciasDespiece(${i})" onblur="setTimeout(cerrarSugerenciasBox,150)">
     <input type="number" class="ctp-largo" placeholder="cm" step="0.1" value="${d.largo||''}" oninput="recalcularCosteoPresup()">
     <input type="number" class="ctp-ancho" placeholder="cm" step="0.1" value="${d.ancho||''}" oninput="recalcularCosteoPresup()">
     <select class="ctp-unidad" onchange="recalcularCosteoPresup()"><option value="cm"${d.unidad!=='mm'?' selected':''}>cm</option><option value="mm"${d.unidad==='mm'?' selected':''}>mm</option></select>
     <input type="number" class="ctp-cant" placeholder="1" step="1" value="${d.cantidad||''}" oninput="recalcularCosteoPresup()">
     <input type="number" class="ctp-costo" placeholder="0" step="0.01" value="${d.costoUnitario||''}" oninput="recalcularCosteoPresup()">
     <span class="total-cell ctp-subtotal">—</span>
+    <input type="text" class="ctp-obs" placeholder="Observación" value="${(d.obs||'').replace(/"/g,'&quot;')}">
     <button class="del-btn" onclick="document.getElementById('ctp-${i}').remove();recalcularCosteoPresup()">✕</button>`;
  cont.appendChild(div);
  recalcularCosteoPresup();
@@ -4057,14 +4128,16 @@ function leerDespiece(){
  const filas=[];
  document.querySelectorAll('#ct-despiece .tabla-fila').forEach(r=>{
   const descripcion=r.querySelector('.ctp-nombre')?.value||'';
+  const pieza=(r.querySelector('.ctp-pieza')?.value||'').trim();
+  const obs=(r.querySelector('.ctp-obs')?.value||'').trim();
   const largo=parseFloat(r.querySelector('.ctp-largo')?.value)||0;
   const ancho=parseFloat(r.querySelector('.ctp-ancho')?.value)||0;
   const unidad=r.querySelector('.ctp-unidad')?.value||'cm';
   const cantidad=parseFloat(r.querySelector('.ctp-cant')?.value)||0;
   const costoUnitario=parseFloat(r.querySelector('.ctp-costo')?.value)||0;
-  if(!descripcion&&!largo&&!ancho&&!cantidad)return;
+  if(!descripcion&&!pieza&&!obs&&!largo&&!ancho&&!cantidad)return;
   const areaM2=areaDespieceM2(largo,ancho,unidad,cantidad);
-  filas.push({materialId:r.dataset.materialId?parseInt(r.dataset.materialId):null,descripcion,largo,ancho,unidad,cantidad,costoUnitario,areaM2,subtotal:areaM2*costoUnitario});
+  filas.push({materialId:r.dataset.materialId?parseInt(r.dataset.materialId):null,pieza,obs,descripcion,largo,ancho,unidad,cantidad,costoUnitario,areaM2,subtotal:areaM2*costoUnitario});
  });
  return filas;
 }
@@ -4908,6 +4981,7 @@ function verDetalle(tipo,id){
  if(item.prioridad)html+=`<div class="res-row"><span class="rl">Prioridad</span><span style="font-weight:600">${item.prioridad}</span></div>`;
  if(item.presupOrigen)html+=`<div class="res-row"><span class="rl">Presupuesto origen</span><span style="font-size:12px;color:var(--naranja)">${item.presupOrigen}</span></div>`;
  html+=`</div>`;
+ html+=despieceOTHtml(item,false);
  if(item.costoRealProduccion&&item.costoRealProduccion.costoTotal>0){
  const cr=item.costoRealProduccion;
  const gananciaReal=(item.costo||0)-cr.costoTotal;
