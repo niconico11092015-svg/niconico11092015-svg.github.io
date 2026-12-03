@@ -3135,6 +3135,7 @@ function renderLista(tipo){
       <div class="item-top"><span class="item-codigo">${codigo}</span><span class="item-fecha">${fmtF(item.fecha)}</span></div>
       <div class="item-nombre">${item.apellido||''} ${item.nombre||''}</div>
       <div class="item-desc">${item.desc||'—'}</div>
+      ${(()=>{if(tipo!=='presupuestos')return'';const g=gananciaPresup(item);return g?`<div style="font-size:11px;color:${g.neto>=0?'var(--verde2)':'var(--rojo)'};font-weight:600;margin:2px 0">💰 Ganancia est. ${fmt(g.neto)} (${g.margen.toFixed(0)}%)</div>`:''})()}
       <div class="item-footer">
         <span class="item-total">${labelTotal} ${fmt(total)}</span>
         <span class="item-badge ${badgeClass(item.estado)}">${item.estado||'Pendiente'}</span>
@@ -3147,6 +3148,26 @@ function renderLista(tipo){
 // ══ PANEL ÓRDENES SEMANAL ══
 let otVista='semana'; // 'semana', 'mes' o 'lista'
 let otSemanaOffset=0;
+let otSemFiltro=null; // 'rojo' | 'amarillo' | 'verde' | null
+function catOT(o,hoyMs){
+ const e=o.entrega?new Date(o.entrega).setHours(0,0,0,0):null;
+ const dias=e?Math.floor((e-hoyMs)/86400000):999;
+ if(o.prioridad==='Urgente'||(e&&dias<0))return'rojo';
+ if(o.prioridad==='Alta'||(dias>=0&&dias<=4))return'amarillo';
+ return'verde';
+}
+function setOtSemFiltro(c){otSemFiltro=(otSemFiltro===c)?null:c;renderOrdenes();}
+function otSemListaHtml(activas,hoyMs){
+ const nom={rojo:'Urgentes',amarillo:'Próximas',verde:'En tiempo'},col={rojo:'#EF4444',amarillo:'#F59E0B',verde:'#22C55E'};
+ const L=activas.filter(o=>catOT(o,hoyMs)===otSemFiltro).sort((a,b)=>(a.entrega||'9999').localeCompare(b.entrega||'9999'));
+ let h=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="color:${col[otSemFiltro]}">${nom[otSemFiltro]} (${L.length})</b><button onclick="setOtSemFiltro(null)" style="border:none;background:var(--crema2);border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer">✕ Ver semana</button></div>`;
+ if(!L.length)return h+'<div style="background:var(--blanco);border-radius:10px;padding:14px;font-size:12px;color:var(--gris);box-shadow:var(--sombra)">No hay órdenes en esta categoría.</div>';
+ return h+L.map(ot=>{
+  const saldo=Math.max(0,(parseFloat(ot.costo)||0)-(parseFloat(ot.senia)||0)-(ot.pagosOT||[]).reduce((a,p)=>a+(parseFloat(p.monto)||0),0));
+  const c=col[otSemFiltro];
+  return`<div onclick="verDetalle('ordenes',${ot.id})" style="background:var(--blanco);border-radius:10px;padding:12px 14px;box-shadow:var(--sombra);margin-bottom:6px;border-left:4px solid ${c};cursor:pointer"><div style="display:flex;justify-content:space-between;gap:8px"><div><div style="font-size:11px;font-weight:700;color:var(--gris)">OT-${String(ot.num).padStart(3,'0')}</div><div style="font-weight:600;font-size:14px;color:var(--marron)">${gastoEsc((ot.apellido||'')+' '+(ot.nombre||''))}</div><div style="font-size:12px;color:var(--gris)">${gastoEsc(ot.desc||'—')}</div></div><div style="text-align:right;flex-shrink:0"><span style="font-size:10px;font-weight:600;padding:2px 6px;border-radius:8px;background:${c}22;color:${c}">${gastoEsc(ot.estado||'Pendiente')}</span><div style="font-size:11px;color:var(--gris);margin-top:4px">${ot.entrega?'📅 '+fmtF(ot.entrega):'Sin fecha'}${ot.prioridad&&ot.prioridad!=='Normal'?' · '+gastoEsc(ot.prioridad):''}</div></div></div>${saldo>0?`<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--crema2);font-size:11px;color:var(--rojo);font-weight:600">💰 Saldo: ${fmt(saldo)}</div>`:''}</div>`;
+ }).join('');
+}
 let otMesOffset=0;
 
 
@@ -3284,36 +3305,30 @@ function renderOrdenes(){
  // Resumen semáforo
  const activas=todas.filter(o=>!['Entregado','Cancelado'].includes(o.estado));
  const hoyMs=new Date().setHours(0,0,0,0);
- const rojas=activas.filter(o=>{
- const e=o.entrega?new Date(o.entrega).setHours(0,0,0,0):null;
- return o.prioridad==='Urgente'||(e&&e<hoyMs);
- }).length;
- const amarillas=activas.filter(o=>{
- const e=o.entrega?new Date(o.entrega).setHours(0,0,0,0):null;
- const dias=e?Math.floor((e-hoyMs)/(1000*60*60*24)):999;
- return o.prioridad==='Alta'||(dias>=0&&dias<=4);
- }).length;
- const verdes=activas.length-rojas-amarillas;
+ const rojas=activas.filter(o=>catOT(o,hoyMs)==='rojo').length;
+ const amarillas=activas.filter(o=>catOT(o,hoyMs)==='amarillo').length;
+ const verdes=activas.filter(o=>catOT(o,hoyMs)==='verde').length;
 
 
  html+=`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:14px">
-      <div style="background:#FEF2F2;border-radius:10px;padding:10px;text-align:center;border-top:3px solid #EF4444">
+      <div onclick="setOtSemFiltro('rojo')" style="cursor:pointer;background:#FEF2F2;border-radius:10px;padding:10px;text-align:center;border-top:3px solid #EF4444;${otSemFiltro==='rojo'?'outline:2px solid #EF4444;':''}">
         <div style="font-size:22px;font-weight:700;color:#EF4444">${rojas}</div>
         <div style="font-size:10px;font-weight:600;color:#EF4444;text-transform:uppercase">Urgente</div>
       </div>
-      <div style="background:#FEF3C7;border-radius:10px;padding:10px;text-align:center;border-top:3px solid #F59E0B">
+      <div onclick="setOtSemFiltro('amarillo')" style="cursor:pointer;background:#FEF3C7;border-radius:10px;padding:10px;text-align:center;border-top:3px solid #F59E0B;${otSemFiltro==='amarillo'?'outline:2px solid #F59E0B;':''}">
         <div style="font-size:22px;font-weight:700;color:#F59E0B">${amarillas}</div>
         <div style="font-size:10px;font-weight:600;color:#F59E0B;text-transform:uppercase">Próximas</div>
       </div>
-      <div style="background:var(--verde-cl);border-radius:10px;padding:10px;text-align:center;border-top:3px solid #22C55E">
+      <div onclick="setOtSemFiltro('verde')" style="cursor:pointer;background:var(--verde-cl);border-radius:10px;padding:10px;text-align:center;border-top:3px solid #22C55E;${otSemFiltro==='verde'?'outline:2px solid #22C55E;':''}">
         <div style="font-size:22px;font-weight:700;color:#22C55E">${verdes}</div>
         <div style="font-size:10px;font-weight:600;color:#22C55E;text-transform:uppercase">En tiempo</div>
       </div>
     </div>`;
 
 
+ if(otSemFiltro)html+=otSemListaHtml(activas,hoyMs);
  // Días de la semana con OTs
- for(let i=0;i<6;i++){
+ for(let i=0;i<(otSemFiltro?0:6);i++){
  const fechaDia=new Date(lunes); fechaDia.setDate(lunes.getDate()+i);
  const fechaStr=fechaDia.toISOString().split('T')[0];
  const fechaDiaMs=fechaDia.setHours(0,0,0,0);
@@ -3665,12 +3680,33 @@ function instalacionOTHtml(ot){
  const c=calcInstalacion(o);
  return`<div class="form-card"><h3>🚚 Instalación</h3><div class="res-row"><span class="rl">Lugar</span><span class="rv">${o.lugar==='fuera'?'Fuera del pueblo'+(o.km?' · '+o.km+' km'+(o.idaVuelta===false?' (ida)':' (ida y vuelta)'):''):'En el pueblo'}</span></div>${o.horas?`<div class="res-row"><span class="rl">Horas estimadas</span><span class="rv">${o.horas} h</span></div>`:''}<div class="res-row"><span class="rl">Se cobró</span><span class="rv">${fmt(c.total)}</span></div></div>`;
 }
+function presupDeOT(ot){
+ const l=DB.get('presupuestos')||[];
+ return l.find(x=>x.id===ot.presupId||x.otId===ot.id)||(ot.presupOrigen?l.find(x=>x.nombreArchivo===ot.presupOrigen):null)||null;
+}
+// Ganancia real estimada de un presupuesto: precio al cliente − costo total (materiales + mano de obra + costos fijos por tasa)
+function gananciaPresup(p){
+ const c=p&&p.costeo;if(!c||!(c.costoTotal>0))return null;
+ const precio=parseFloat(p.total)||0;if(!(precio>0))return null;
+ const directo=c.costoDirecto||0,fijos=Math.max(0,c.costoTotal-directo),neto=precio-c.costoTotal;
+ return{precio,mat:c.costoMateriales||0,mo:c.costoManoObra||0,directo,fijos,costoTotal:c.costoTotal,bruta:precio-directo,neto,margen:neto/precio*100,markup:c.costoTotal>0?precio/c.costoTotal:0};
+}
+function gananciaPresupHtml(g){
+ if(!g)return'';
+ const col=g.neto>=0?'var(--verde2)':'var(--rojo)';
+ return`<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--crema3,#ddd)">
+ <div class="res-row"><span class="rl">Precio al cliente</span><span class="rv">${fmt(g.precio)}</span></div>
+ <div class="res-row"><span class="rl">− Costo total (materiales + mano de obra + fijos)</span><span class="rv" style="color:var(--rojo)">-${fmt(g.costoTotal)}</span></div>
+ <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real estimada · ${g.margen.toFixed(0)}% del precio</span><span class="rv" style="color:${col}">${fmt(g.neto)}</span></div>
+ <div class="res-row"><span class="rl" style="font-size:11px">Ganancia antes de costos fijos</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(g.bruta)}</span></div>
+ <div class="res-row"><span class="rl" style="font-size:11px">Markup real (precio ÷ costo)</span><span class="rv" style="font-size:12px;font-weight:400">×${g.markup.toFixed(2)}</span></div></div>`;
+}
 function despieceDeOT(ot){
- const pr=(DB.get('presupuestos')||[]).find(x=>x.id===ot.presupId||x.otId===ot.id);
+ const pr=presupDeOT(ot);
  return((pr&&pr.costeo&&pr.costeo.despiece)||[]).filter(d=>d.pieza||d.largo||d.ancho||d.obs);
 }
 function insumosDeOT(ot){
- const pr=(DB.get('presupuestos')||[]).find(x=>x.id===ot.presupId||x.otId===ot.id);
+ const pr=presupDeOT(ot);
  return((pr&&pr.costeo&&pr.costeo.materiales)||[]).filter(d=>d.pieza||d.medida||d.obs);
 }
 function insumosOTHtml(ot,pdf){
@@ -4057,6 +4093,7 @@ function buildFormOT(num,item){
     <div class="form-row"><label>N° Presupuesto origen</label><input type="text" id="ot-presup-origen" value="${v('presupOrigen')}" placeholder="PRE-001..."></div>
     <div class="form-row"><label>Notas adicionales</label><textarea id="ot-notas" placeholder="Observaciones...">${v('notas')}</textarea></div>
   </div>
+  ${item?despieceOTHtml(item,false):''}
   <div class="form-card" style="border-left:4px solid var(--azul);background:var(--azul-cl)">
     <h3 style="color:var(--azul)">⏱ Control de tiempos de producción <span style="font-size:10px;font-weight:400;color:var(--gris);text-transform:none">(uso interno)</span></h3>
     <div class="form-grid">
@@ -4189,6 +4226,13 @@ function calcPresup(){
  const tot=c*p; r.querySelector('.fpi-total').textContent=tot>0?fmt(tot):'—'; t+=tot;
  });
  const el=document.getElementById('fp-total'); if(el)el.textContent=fmt(t);
+ if(typeof gananciaFormPresup==='function')gananciaFormPresup();
+}
+function gananciaFormPresup(){
+ const box=document.getElementById('ct-ganancia'),u=window._ctUlt;if(!box)return;
+ let t=0;document.querySelectorAll('#fp-items .tabla-fila').forEach(r=>{t+=(parseFloat(r.querySelector('.fpi-cant')?.value)||0)*(parseFloat(r.querySelector('.fpi-precio')?.value)||0);});
+ if(!u||!(u.costoTotal>0)||!(t>0)){box.innerHTML=u&&u.costoTotal>0?'<p style="font-size:11px;color:var(--gris);margin-top:6px">Cargá los ítems con precio para ver la ganancia real estimada.</p>':'';return;}
+ box.innerHTML=gananciaPresupHtml(gananciaPresup({total:t,costeo:{costoTotal:u.costoTotal,costoDirecto:u.costoDirecto,costoMateriales:u.costoMateriales,costoManoObra:u.costoManoObra}}));
 }
 
 
@@ -4397,7 +4441,9 @@ function recalcularCosteoPresup(){
  <div class="res-row"><span class="rl">+ Tasa fija (${(cfg.tasaFija*100).toFixed(0)}%)</span><span class="rv">${fmt(costoTotal-costoDirecto)}</span></div>
  <div class="res-row" style="font-weight:700"><span class="rl">Costo total</span><span class="rv">${fmt(costoTotal)}</span></div>
  <div class="res-row" style="font-weight:700;color:var(--verde2)"><span class="rl">Precio sugerido${margenPct?` (margen ${margenPct}%)`:' (sin margen cargado)'}</span><span class="rv">${fmt(precioSugerido)}</span></div>
- ${!cfg.costoHoraManoObra?'<p style="font-size:11px;color:var(--naranja);margin-top:6px">⚠️ Todavía no configuraste el costo de mano de obra por hora (Finanzas → Rentabilidad).</p>':''}`;
+ ${!cfg.costoHoraManoObra?'<p style="font-size:11px;color:var(--naranja);margin-top:6px">⚠️ Todavía no configuraste el costo de mano de obra por hora (Finanzas → Rentabilidad).</p>':''}<div id="ct-ganancia"></div>`;
+ window._ctUlt={costoMateriales,costoManoObra,costoDirecto,costoTotal};
+ if(typeof gananciaFormPresup==='function')gananciaFormPresup();
  }
  const aviso=document.getElementById('ct-stock-aviso');
  if(aviso){
@@ -5088,6 +5134,7 @@ function verDetalle(tipo,id){
       <div class="res-row"><span class="rl">+ Tasa fija (${((c.tasaFijaAplicada||0)*100).toFixed(0)}%, vigente al guardar)</span><span class="rv">${fmt(c.costoTotal-c.costoDirecto)}</span></div>
       <div class="res-row" style="font-weight:700"><span class="rl">Costo total</span><span class="rv">${fmt(c.costoTotal)}</span></div>
       <div class="res-row" style="font-weight:700;color:var(--verde2)"><span class="rl">Precio sugerido${c.margen?' (margen '+c.margen+'%)':''}</span><span class="rv">${fmt(c.precioSugerido)}</span></div>
+      ${gananciaPresupHtml(gananciaPresup(item))}
       <p style="font-size:10px;color:var(--gris);margin-top:6px">Calculado con los parámetros vigentes al momento de guardar — no se recalcula solo si después cambiás la tasa fija.</p>
     </div>`;
  }
