@@ -2011,7 +2011,17 @@ function guardarProducto(){
 // ══ DESPIECE Y PLANO 2D de cada mueble de la Lista de precios ══
 // Se guarda en el propio producto como p.despiece (campo nuevo y opcional; no cambia receta, costos ni precios).
 // Cada pieza: {n nombre, c cantidad, l largo mm, a ancho mm, e espesor mm, m material}. Las medidas las cargás vos: el sistema no inventa ninguna.
-const DP_MATS={Pino:{t:[3000,1200]},Melamina:{t:[2600,1830]},MDF:{t:[2600,1830]},Terciado:{t:[2440,1220]},Otro:{t:null}};
+const DP_LIN='Tirante / puntal (metro lineal)';
+const DP_MATS={Pino:{t:[3000,1200]},Melamina:{t:[2600,1830]},MDF:{t:[2600,1830]},Terciado:{t:[2440,1220]},Otro:{t:null},[DP_LIN]:{t:null,lineal:true}};
+const dpEsLineal=x=>(x.m||'')===DP_LIN;
+const dpValida=x=>x.l>0&&(dpEsLineal(x)||x.a>0);
+// Materiales que se compran por metro lineal (tirantes, puntales, tablones): unidad ml / m
+function dpCatalogoLineal(){
+ const vistos={},out=[];
+ getMateriales().filter(m=>/^(ml|m)$/i.test(String(m.unidad||'').trim())).sort((a,b)=>b.id-a.id).forEach(m=>{const k=normalizarNombreMaterial(m.descripcion);if(!vistos[k]){vistos[k]=1;out.push(m);}});
+ return out.sort((a,b)=>a.descripcion.localeCompare(b.descripcion));
+}
+const dpEsPerfil=m=>/tirante|puntal|tabl[oó]n|list[oó]n|tabla/i.test(m.descripcion||'');
 let _dp={id:null,piezas:[],tab:'piezas',merma:{},mapa:{},mermaTodos:''};
 let _dpNuevoMat=null;
 let _prFoto=null; // foto de referencia del producto abierto (JPG achicado)
@@ -2035,6 +2045,11 @@ function dpNum(v){const n=parseFloat(v);return n>0?n:0;}
 function dpListado(piezas){
  const g={};
  piezas.forEach(x=>{
+  if(dpEsLineal(x)){
+   const mm=x.ml?getMateriales().find(q=>q.id===x.ml):null,k='Metro lineal · '+(mm?mm.descripcion:'sin material elegido');
+   const o=g[k]||(g[k]={mat:DP_LIN,e:0,piezas:0,m2:0,lineal:true,ml:x.ml||null});
+   o.piezas+=x.c;o.m2+=x.c*x.l/1000;return;
+  }
   const k=(x.m||'Otro')+(x.e?' '+x.e+' mm':'');
   const o=g[k]||(g[k]={mat:x.m||'Otro',e:x.e||0,piezas:0,m2:0});
   o.piezas+=x.c;o.m2+=x.c*x.l*x.a/1e6;
@@ -2046,7 +2061,7 @@ function dpLeer(){
   const i=parseInt(f.dataset.i),x=_dp.piezas[i];if(!x)return;
   x.n=f.querySelector('.dp-n').value;x.c=dpNum(f.querySelector('.dp-c').value)||1;
   x.l=dpNum(f.querySelector('.dp-l').value);x.a=dpNum(f.querySelector('.dp-a').value);
-  x.e=dpNum(f.querySelector('.dp-e').value);x.m=f.querySelector('.dp-m').value;
+  x.e=dpNum(f.querySelector('.dp-e').value);x.m=f.querySelector('.dp-m').value;const sml=f.querySelector('.dp-ml');if(sml)x.ml=sml.value?Number(sml.value):null;
   x.g=dpNum(f.querySelector('.dp-g').value);x.o=f.querySelector('.dp-o').value.trim();
  });
 }
@@ -2068,27 +2083,28 @@ function dpRender(){
     <div><div style="font-size:9px;color:var(--gris)">Largo</div><input type="number" class="dp-l" value="${x.l||''}"></div>
     <div><div style="font-size:9px;color:var(--gris)">Ancho</div><input type="number" class="dp-a" value="${x.a||''}"></div>
     <div><div style="font-size:9px;color:var(--gris)">Espesor</div><input type="number" class="dp-e" value="${x.e||''}"></div></div>
-   <select class="dp-m" style="margin-top:6px;width:100%">${Object.keys(DP_MATS).map(m=>`<option${(x.m||'Pino')===m?' selected':''}>${m}</option>`).join('')}</select>
+   <select class="dp-m" style="margin-top:6px;width:100%" onchange="dpLeer();dpRender()">${Object.keys(DP_MATS).map(m=>`<option${(x.m||'Pino')===m?' selected':''}>${m}</option>`).join('')}</select>
+   ${dpEsLineal(x)?(()=>{const C=dpCatalogoLineal(),pf=C.filter(dpEsPerfil),ot=C.filter(m=>!dpEsPerfil(m)),op=m=>`<option value="${m.id}"${m.id===x.ml?' selected':''}>${gastoEsc(m.descripcion)}</option>`;return`<select class="dp-ml" style="margin-top:6px;width:100%" onchange="dpLeer();dpRender()"><option value="">— elegir tirante / puntal —</option><optgroup label="Tirantes, puntales y tablas">${pf.map(op).join('')}</optgroup><optgroup label="Otros en metros lineales">${ot.map(op).join('')}</optgroup></select><div style="font-size:10px;color:var(--gris);margin-top:3px">Se mide por metro lineal: alcanza con el largo (mm) y la cantidad. Ancho y espesor son opcionales.</div>`})():''}
    <div style="display:grid;grid-template-columns:90px 1fr;gap:6px;margin-top:6px"><div><div style="font-size:9px;color:var(--gris)">Ángulo de corte (°)</div><input type="number" class="dp-g" value="${x.g||''}" placeholder="0"></div>
     <div><div style="font-size:9px;color:var(--gris)">Observaciones (media madera, encastre, curva…)</div><input type="text" class="dp-o" value="${gastoEsc(x.o||'')}"></div></div></div>`).join('')+`</div>
   <button class="add-row-btn" onclick="dpAgregar()">＋ Agregar pieza</button>
   <button class="add-row-btn" style="margin-top:6px" onclick="dpCargarBajoMesada()">⚙️ Cargar Bajo Mesada 1400 (motor HitHub)</button>`;
  } else if(_dp.tab==='mat'){
   dpLeer();
-  const L=dpListado(_dp.piezas.filter(x=>x.l>0&&x.a>0));
-  const cat=dpCatalogoM2();
+  const L=dpListado(_dp.piezas.filter(dpValida));
+  const cat=dpCatalogoM2(),catL=dpCatalogoLineal();
   body=L.length?`<div class="form-row"><label>Desperdicio para todos (%)</label><input type="number" min="0" step="0.5" value="${_dp.mermaTodos}" placeholder="0" onchange="dpMermaTodos(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">Se suma a los m² exactos. Podés ajustarlo en cada material.</div></div>`+
    L.map((o,gi)=>{
-    const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),tot=o.m2*(1+pct/100),sel=_dp.mapa[o.k],mat=sel?cat.find(m=>m.id===sel):null;
-    const sug=cat.filter(m=>dpSugiere(m,o)),otros=cat.filter(m=>!dpSugiere(m,o));
+    const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),tot=o.m2*(1+pct/100),CAT=o.lineal?catL:cat,sel=_dp.mapa[o.k]||(o.lineal?o.ml:null),mat=sel?CAT.find(m=>m.id===sel):null;
+    const sug=o.lineal?CAT.filter(dpEsPerfil):CAT.filter(m=>dpSugiere(m,o)),otros=o.lineal?CAT.filter(m=>!dpEsPerfil(m)):CAT.filter(m=>!dpSugiere(m,o));
     const opt=m=>`<option value="${m.id}"${m.id===sel?' selected':''}>${gastoEsc(m.descripcion)}</option>`;
     return `<div style="background:var(--crema);border-radius:10px;padding:10px;margin-bottom:8px">
      <div style="font-size:13px;font-weight:700">${gastoEsc(o.k)} <span style="font-weight:400;font-size:11px;color:var(--gris)">· ${o.piezas} pieza(s)</span></div>
-     <div class="res-row"><span class="rl">Superficie exacta</span><span class="rv">${(Math.round(o.m2*1000)/1000).toFixed(3)} m²</span></div>
+     <div class="res-row"><span class="rl">${o.lineal?'Largo exacto':'Superficie exacta'}</span><span class="rv">${(Math.round(o.m2*1000)/1000).toFixed(3)} ${o.lineal?'m':'m²'}</span></div>
      <div class="form-grid"><div class="form-row"><label>Desperdicio (%)</label><input type="number" min="0" step="0.5" value="${pct}" onchange="dpMerma(${gi},this.value)"></div>
-      <div class="form-row"><label>A usar (m²)</label><input type="text" readonly value="${(Math.round(tot*1000)/1000).toFixed(3)}"></div></div>
-     <div class="form-row" style="margin-bottom:0"><label>Material de la lista de Materiales</label><select onchange="dpMapa(${gi},this.value)"><option value="">— elegir —</option>${sug.length?'<optgroup label="Sugeridos">'+sug.map(opt).join('')+'</optgroup>':''}<optgroup label="Todos los materiales en m²">${otros.map(opt).join('')}</optgroup></select></div>
-     ${mat?`<div style="font-size:11px;color:var(--gris);margin-top:4px">${fmt(precioUsoMaterial(mat))} por m² · costo estimado <b>${fmt(precioUsoMaterial(mat)*tot)}</b></div>`:'<div style="font-size:11px;color:var(--naranja);margin-top:4px">Elegí el material para pasarlo a la lista del producto.</div>'}</div>`;}).join('')+
+      <div class="form-row"><label>A usar (${o.lineal?'m':'m²'})</label><input type="text" readonly value="${(Math.round(tot*1000)/1000).toFixed(3)}"></div></div>
+     <div class="form-row" style="margin-bottom:0"><label>Material de la lista de Materiales</label><select onchange="dpMapa(${gi},this.value)"><option value="">— elegir —</option>${sug.length?'<optgroup label="Sugeridos">'+sug.map(opt).join('')+'</optgroup>':''}<optgroup label="${o.lineal?'Otros en metros lineales':'Todos los materiales en m²'}">${otros.map(opt).join('')}</optgroup></select></div>
+     ${mat?`<div style="font-size:11px;color:var(--gris);margin-top:4px">${fmt(precioUsoMaterial(mat))} por ${o.lineal?'metro':'m²'} · costo estimado <b>${fmt(precioUsoMaterial(mat)*tot)}</b></div>`:'<div style="font-size:11px;color:var(--naranja);margin-top:4px">Elegí el material para pasarlo a la lista del producto.</div>'}</div>`;}).join('')+
    `<button class="btn btn-primary" style="width:100%;margin-top:6px" onclick="dpPasarAMateriales()">📥 Pasar a Materiales del producto</button>
     <p style="font-size:10px;color:var(--gris);margin-top:8px">Pasa los m² con desperdicio a la tabla de Materiales del producto (solo materiales que se compran por m²). Si lo volvés a pasar, actualiza esas mismas filas, no las duplica. Después tocá Guardar en el producto.</p>`
    :'<p style="font-size:12px;color:var(--gris);text-align:center;padding:16px">Cargá piezas con largo y ancho para ver el listado.</p>';
@@ -2163,12 +2179,12 @@ function dpVozDescartar(){_dpVoz={txt:'',prev:null};dpLeer();dpRender();}
 // ── Hoja de taller: un papel por mueble con foto, plano 2D, lista de piezas y materiales (imprimir o guardar PDF) ──
 function dpHojaTaller(){
  dpLeer();
- const p=dpProducto(_dp.id),ps=_dp.piezas.filter(x=>x.l>0&&x.a>0);
+ const p=dpProducto(_dp.id),ps=_dp.piezas.filter(dpValida);
  if(!ps.length){alert('Cargá al menos una pieza con largo y ancho.');return;}
  const med=(p&&(p.ancho>0||p.alto>0||p.profundidad>0))?[p.ancho,p.alto,p.profundidad].map(x=>x>0?x*10:'?').join(' × ')+' mm (ancho × alto × prof.)':'';
  const th='style="text-align:left;border-bottom:2px solid #5a3a1e;padding:4px 6px;font-size:12px"',td='style="border-bottom:1px solid #ddd;padding:4px 6px;font-size:12px"';
- const filas=ps.map((x,i)=>`<tr><td ${td}>${i+1}</td><td ${td}><b>${gastoEsc(x.n||'pieza')}</b>${x.o?'<br><span style="font-size:11px;color:#555">'+gastoEsc(x.o)+'</span>':''}</td><td ${td}>${x.c}</td><td ${td}>${x.l} × ${x.a}${x.e?' × '+x.e:''}</td><td ${td}>${gastoEsc(x.m||'')}</td><td ${td}>${x.g?x.g+'°':''}</td></tr>`).join('');
- const mats=dpListado(ps).map(o=>`<tr><td ${td}>${gastoEsc(o.k)}</td><td ${td}>${o.piezas}</td><td ${td}>${(Math.round(o.m2*1000)/1000).toFixed(3)} m²</td></tr>`).join('');
+ const filas=ps.map((x,i)=>`<tr><td ${td}>${i+1}</td><td ${td}><b>${gastoEsc(x.n||'pieza')}</b>${x.o?'<br><span style="font-size:11px;color:#555">'+gastoEsc(x.o)+'</span>':''}</td><td ${td}>${x.c}</td><td ${td}>${x.l}${x.a?' × '+x.a:''}${x.e?' × '+x.e:''}${dpEsLineal(x)?' (lineal)':''}</td><td ${td}>${gastoEsc(x.m||'')}</td><td ${td}>${x.g?x.g+'°':''}</td></tr>`).join('');
+ const mats=dpListado(ps).map(o=>`<tr><td ${td}>${gastoEsc(o.k)}</td><td ${td}>${o.piezas}</td><td ${td}>${(Math.round(o.m2*1000)/1000).toFixed(3)} ${o.lineal?'m':'m²'}</td></tr>`).join('');
  const plano=dpPlanoHtml(p).replace(/var\(--crema2\)/g,'#ddd').replace(/var\(--naranja\)/g,'#b45309');
  const html=`<style>.hoja svg{max-width:340px;height:auto;display:block;margin:0 auto 6px}.hoja img{max-width:340px;display:block;margin:0 auto 8px}.hoja svg{break-inside:avoid}</style><div class="hoja" style="font-family:Arial,sans-serif;max-width:720px;margin:0 auto;padding:70px 14px 20px">
   <h1 style="font-size:20px;margin:0 0 2px">${gastoEsc(p?p.nombre:'Mueble')}</h1>
@@ -2192,7 +2208,7 @@ function dpSugiere(m,o){
  const espOk=!e||n.indexOf(e+'mm')>=0||n.indexOf(e+' mm')>=0||new RegExp('\\b'+e+'\\b').test(n);
  return tipoOk&&espOk;
 }
-function dpGrupos(){return dpListado(_dp.piezas.filter(x=>x.l>0&&x.a>0));}
+function dpGrupos(){return dpListado(_dp.piezas.filter(dpValida));}
 function dpMermaTodos(v){dpLeer();_dp.mermaTodos=v;_dp.merma={};dpRender();}
 function dpMerma(gi,v){dpLeer();const o=dpGrupos()[gi];if(o)_dp.merma[o.k]=parseFloat(v)||0;dpRender();}
 function dpMapa(gi,v){dpLeer();const o=dpGrupos()[gi];if(o){if(v)_dp.mapa[o.k]=Number(v);else delete _dp.mapa[o.k];}dpRender();}
@@ -2200,10 +2216,10 @@ function dpPasarAMateriales(){
  dpLeer();
  const cont=document.getElementById('pr-mats');
  if(!cont){alert('Abrí el despiece desde la pantalla del producto.');return;}
- const L=dpGrupos(),cat=dpCatalogoM2();
+ const L=dpGrupos(),catM2=dpCatalogoM2(),catLin=dpCatalogoLineal();
  let n=0;const sin=[];
  L.forEach(o=>{
-  const mat=cat.find(m=>m.id===_dp.mapa[o.k]);
+  const mat=(o.lineal?catLin:catM2).find(m=>m.id===(_dp.mapa[o.k]||(o.lineal?o.ml:null)));
   if(!mat){sin.push(o.k);return;}
   const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),cant=Math.round(o.m2*(1+pct/100)*1000)/1000;
   const fila=[...cont.querySelectorAll('.prm-fila')].find(f=>f.dataset.dp===o.k);
@@ -2234,7 +2250,7 @@ function dpCargarBajoMesada(){
 function dpGuardar(){
  dpLeer();
  const limpias=_dp.piezas.filter(x=>x.n||x.l||x.a);
- if(limpias.some(x=>!(x.l>0&&x.a>0))){alert('Hay piezas sin largo o sin ancho. Completalas o quitalas.');return;}
+ if(limpias.some(x=>!dpValida(x))){alert('Hay piezas sin largo o sin ancho (los tirantes y puntales solo necesitan el largo). Completalas o quitalas.');return;}
  if(!_dp.id){
   _dpNuevo=limpias.length?limpias:null;_dpNuevoMat={merma:_dp.merma,mapa:_dp.mapa,mermaTodos:_dp.mermaTodos};
   document.getElementById('modal-despiece')?.remove();
