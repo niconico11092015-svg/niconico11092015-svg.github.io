@@ -2035,6 +2035,7 @@ function abrirDespiece(id){
  const p=dpProducto(id);if(!p)return;
  const dm=(id?p.despMat:_dpNuevoMat)||{};
  _dp={id,piezas:JSON.parse(JSON.stringify(id?(p.despiece||[]):(_dpNuevo||[]))),tab:'piezas',merma:Object.assign({},dm.merma||{}),mapa:Object.assign({},dm.mapa||{}),mermaTodos:dm.mermaTodos||''};
+ _dpSnap=JSON.stringify([_dp.piezas,_dp.merma,_dp.mapa,_dp.mermaTodos]);
  document.getElementById('modal-despiece')?.remove();
  const ov=document.createElement('div');ov.className='modal-overlay';ov.id='modal-despiece';
  ov.innerHTML='<div class="modal-box" id="dp-box" style="max-height:92vh;overflow-y:auto"></div>';
@@ -2113,7 +2114,7 @@ function dpRender(){
  }
  box.innerHTML=`<h3>🧩 ${gastoEsc(p?p.nombre:'Despiece')}</h3><div style="display:flex;gap:6px;margin-bottom:10px">${tabs}</div>${body}
   <button class="btn btn-azul" style="width:100%;margin-top:12px" onclick="dpHojaTaller()">🖨️ Hoja de taller (imprimir / PDF)</button>
-  <div class="btn-row" style="margin-top:8px"><button class="btn btn-secondary" onclick="document.getElementById('modal-despiece').remove()">Cerrar</button><button class="btn btn-primary" onclick="dpGuardar()">Guardar despiece</button></div>`;
+  <div class="btn-row" style="margin-top:8px"><button class="btn btn-secondary" onclick="dpCerrar()">Cerrar</button><button class="btn btn-primary" onclick="dpGuardar()">Guardar despiece</button></div>`;
 }
 
 // ── Cargar piezas hablando (o escribiendo una frase) ──
@@ -2232,6 +2233,7 @@ function dpPasarAMateriales(){
   n++;
  });
  recalcProducto();
+ dpPersistir(); // las piezas quedan guardadas en el producto (para la hoja de taller)
  document.getElementById('modal-despiece')?.remove();
  alert((n?'✅ Se pasaron '+n+' material(es) a la lista del producto (con desperdicio).':'No se pasó ningún material.')+(sin.length?'\n\nQuedaron sin material elegido: '+sin.join(', ')+'.':'')+(n?'\n\nTocá Guardar en el producto para confirmar.':''));
 }
@@ -2247,23 +2249,37 @@ function dpCargarBajoMesada(){
  dpRender();
  alert('Se cargó el despiece del Bajo Mesada 1400×800×560 (patas de madera de 80). Faltan los cajones, el piso y el fondo: sus reglas todavía están pendientes en HitHub.');
 }
-function dpGuardar(){
+// Guarda piezas + desperdicio + material elegido en el producto (campos p.despiece y p.despMat). Lo usan "Guardar despiece" y "Pasar a Materiales".
+function dpPersistir(){
  dpLeer();
  const limpias=_dp.piezas.filter(x=>x.n||x.l||x.a);
- if(limpias.some(x=>!dpValida(x))){alert('Hay piezas sin largo o sin ancho (los tirantes y puntales solo necesitan el largo). Completalas o quitalas.');return;}
  if(!_dp.id){
   _dpNuevo=limpias.length?limpias:null;_dpNuevoMat={merma:_dp.merma,mapa:_dp.mapa,mermaTodos:_dp.mermaTodos};
-  document.getElementById('modal-despiece')?.remove();
   const t=document.getElementById('pr-dp-txt');if(t)t.textContent=(limpias.length?limpias.length+' pieza(s) cargadas. Se guardan al tocar Guardar en el producto.':'Todavía sin despiece.');
-  return;
+  _dpSnap=JSON.stringify([_dp.piezas,_dp.merma,_dp.mapa,_dp.mermaTodos]);
+  return true;
  }
- const lista=getProductos(),p=lista.find(x=>x.id===_dp.id);if(!p)return;
+ const lista=getProductos(),p=lista.find(x=>x.id===_dp.id);if(!p)return false;
  if(limpias.length)p.despiece=limpias;else delete p.despiece;
  p.despMat={merma:_dp.merma,mapa:_dp.mapa,mermaTodos:_dp.mermaTodos};
  p.updatedAt=Date.now();
  DB.set('productos',lista);
+ _dpSnap=JSON.stringify([_dp.piezas,_dp.merma,_dp.mapa,_dp.mermaTodos]);
+ return true;
+}
+let _dpSnap='';
+function dpCerrar(){
+ dpLeer();
+ if(JSON.stringify([_dp.piezas,_dp.merma,_dp.mapa,_dp.mermaTodos])!==_dpSnap&&!confirm('Hay cambios sin guardar en el despiece. Si cerrás, se pierden. ¿Cerrar igual?'))return;
  document.getElementById('modal-despiece')?.remove();
- if(prodEditId===_dp.id)renderProducto();
+}
+function dpGuardar(){
+ dpLeer();
+ const limpias=_dp.piezas.filter(x=>x.n||x.l||x.a);
+ if(limpias.some(x=>!dpValida(x))){alert('Hay piezas sin largo o sin ancho (los tirantes y puntales solo necesitan el largo). Completalas o quitalas.');return;}
+ if(!dpPersistir())return;
+ document.getElementById('modal-despiece')?.remove();
+ if(_dp.id&&prodEditId===_dp.id)renderProducto();
 }
 // Plano 2D: vistas frente / lateral / planta con cotas (medidas generales del producto, en cm → mm) y hoja de piezas a escala.
 function dpPlanoHtml(p){
