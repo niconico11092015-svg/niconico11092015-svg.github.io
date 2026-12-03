@@ -1793,8 +1793,19 @@ function abrirModalAjustesPrecios(){
   ${campo('ap-c6','Recargo 6 cuotas (%)',cfg.recargo6Cuotas)}
   ${campo('ap-tasa','Tasa fija (%)',Math.round((cfg.tasaFija||0)*10000)/100,'Costos indirectos aplicados sobre materiales + mano de obra')}
   ${campo('ap-hora','Costo de mano de obra por hora ($)',cfg.costoHoraManoObra||0)}
+  <div style="margin-top:6px;padding:10px;background:var(--crema);border-radius:10px"><div style="font-size:12px;font-weight:700;margin-bottom:4px">💰 Ganancia real de cada combo con este margen</div><div id="ap-combos"></div></div>
   <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="document.getElementById('modal-ajustes-precios').remove()">Cancelar</button><button class="btn btn-primary" onclick="guardarAjustesPrecios()">Guardar</button></div></div>`;
  document.body.appendChild(overlay);
+ const ac=document.getElementById('ap-combo');if(ac)ac.oninput=apCombosActualizar;
+ apCombosActualizar();
+}
+function apCombosActualizar(){
+ const box=document.getElementById('ap-combos');if(!box)return;
+ const cfg=getCosteoCfg(),m=parseFloat(document.getElementById('ap-combo')?.value),lista=getCombos().slice().sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+ if(!lista.length){box.innerHTML='<p style="font-size:11px;color:var(--gris)">Todavía no hay combos.</p>';return;}
+ if(!(m>=0&&m<100)){box.innerHTML='<p style="font-size:11px;color:var(--rojo)">El margen tiene que estar entre 0 y 99.</p>';return;}
+ const idx=materialesIndice();
+ box.innerHTML=lista.map(cb=>{const r=calcCombo(cb,Object.assign({},cfg,{margenCombo:m}),idx),col=r.ganancia>=0?'var(--verde2)':'var(--rojo)';return`<div style="padding:6px 0;border-bottom:1px solid var(--crema2)"><div style="font-size:12px;font-weight:600">${gastoEsc(cb.nombre||'Sin nombre')}</div><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--gris)"><span>Precio ${fmt(r.precio)} · costo ${fmt(r.costo)}</span><span style="color:${col};font-weight:700">Ganancia ${fmt(r.ganancia)} (${r.pctGan.toFixed(0)}%)</span></div></div>`;}).join('')+'<p style="font-size:10px;color:var(--gris);margin-top:6px">Ganancia real = precio − costo total (materiales + mano de obra + costos fijos). Se recalcula al cambiar el margen de combos.</p>';
 }
 function guardarAjustesPrecios(){
  const v=id=>parseFloat(document.getElementById(id)?.value);
@@ -2444,18 +2455,19 @@ let _combo={id:null,nombre:'',items:[],q:''};
 function getCombos(){return DB.get('combos')||[];}
 function calcCombo(cb,cfg,idx){
  cfg=cfg||getCosteoCfg();idx=idx||materialesIndice();
- let costo=0,sumaMin=0,faltan=[];const lineas=[];
+ let costo=0,sumaMin=0,directo=0,faltan=[];const lineas=[];
  (cb.items||[]).forEach(it=>{
   const p=getProductos().find(x=>x.id===it.productoId);
   if(!p){faltan.push('Un mueble del combo ya no está en la lista');return;}
   const c=calcProducto(p,cfg,idx),n=parseFloat(it.cant)||0;
-  costo+=c.costo*n;sumaMin+=c.min*n;
+  costo+=c.costo*n;directo+=(c.directo||0)*n;sumaMin+=c.min*n;
   c.faltan.forEach(f=>faltan.push(p.nombre+': '+f));
   lineas.push({p,c,n});
  });
  const m=cfg.margenCombo;
  const precio=(m>0&&m<100)?costo/(1-m/100):costo;
- return{costo,precio,sumaMin,ahorro:sumaMin>0?1-precio/sumaMin:0,margen:m,faltan,lineas};
+ const ganancia=precio-costo,gananciaBruta=precio-directo;
+ return{costo,directo,fijos:costo-directo,precio,sumaMin,ahorro:sumaMin>0?1-precio/sumaMin:0,margen:m,faltan,lineas,ganancia,gananciaBruta,pctGan:precio>0?ganancia/precio*100:0};
 }
 function comboDescripcion(cb){
  return(cb.items||[]).map(it=>{const p=getProductos().find(x=>x.id===it.productoId);return p?((parseFloat(it.cant)||0)+'× '+p.nombre):'';}).filter(Boolean).join(' + ');
@@ -2470,6 +2482,7 @@ function combosHtml(){
    <div class="item-top"><span class="item-codigo">🎁 Combo</span><span class="item-fecha">costo ${fmt(r.costo)}</span></div>
    <div class="item-nombre">${gastoEsc(cb.nombre||'Sin nombre')}</div>
    <div class="item-desc" style="white-space:normal">${gastoEsc(comboDescripcion(cb))}</div>
+   <div style="font-size:11px;font-weight:600;margin:2px 0;color:${r.ganancia>=0?'var(--verde2)':'var(--rojo)'}">💰 Ganancia real ${fmt(r.ganancia)} (${r.pctGan.toFixed(0)}% del precio)</div>
    <div class="item-footer"><span style="font-size:11px;color:var(--gris)">Sumando cada uno: ${fmt(r.sumaMin)}</span><span><b style="color:var(--marron2)">${fmt(r.precio)}</b>${r.ahorro>0.005?` <span class="item-badge badge-ok">−${Math.round(r.ahorro*100)}%</span>`:''}${r.faltan.length?' <span class="item-badge badge-rojo">Falta precio</span>':''}</span></div></div>`;}).join('')+`</div>`;
  return h;
 }
@@ -2499,10 +2512,39 @@ function comboRender(){
   <div class="res-row"><span class="rl">Costo del combo</span><span class="rv">${fmt(r.costo)}</span></div>
   <div class="res-row"><span class="rl">Precio del combo (margen ${r.margen}%)</span><span class="rv" style="color:var(--marron2);font-weight:700">${fmt(r.precio)}</span></div>
   <div class="res-row"><span class="rl">Sumando cada mueble (minorista)</span><span class="rv">${fmt(r.sumaMin)}${r.ahorro>0.005?' · −'+Math.round(r.ahorro*100)+'%':''}</span></div>
+  <div style="margin-top:10px;padding:10px;background:var(--crema);border-radius:10px">
+   <div style="font-size:12px;font-weight:700;margin-bottom:4px">💰 Ganancia real del combo</div>
+   <div class="res-row"><span class="rl">Costo directo (materiales + mano de obra)</span><span class="rv">${fmt(r.directo)}</span></div>
+   <div class="res-row"><span class="rl">+ Costos fijos (tasa ${Math.round((cfg.tasaFija||0)*100)}%)</span><span class="rv">${fmt(r.fijos)}</span></div>
+   <div class="res-row"><span class="rl">Costo total</span><span class="rv">${fmt(r.costo)}</span></div>
+   <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real (precio − costo total)</span><span class="rv" style="color:${r.ganancia>=0?'var(--verde2)':'var(--rojo)'}">${fmt(r.ganancia)} · ${r.pctGan.toFixed(0)}%</span></div>
+   <div class="res-row"><span class="rl" style="font-size:11px">Ganancia antes de costos fijos</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(r.gananciaBruta)}</span></div>
+  </div>
+  <div style="margin-top:10px;padding:10px;background:var(--crema);border-radius:10px">
+   <div style="font-size:12px;font-weight:700;margin-bottom:6px">🧮 Probar un combo más económico (tanda)</div>
+   <div class="form-grid"><div class="form-row"><label>Margen a probar (%)</label><input type="number" step="0.5" id="cb-sim-m" value="${_combo.simM!=null?_combo.simM:cfg.margenCombo}" oninput="_combo.simM=this.value;comboSim()"></div>
+    <div class="form-row"><label>Cantidad de combos</label><input type="number" min="1" step="1" id="cb-sim-n" value="${_combo.simN||10}" oninput="_combo.simN=this.value;comboSim()"></div></div>
+   <div id="cb-sim-out"></div>
+  </div>
   ${r.faltan.length?`<p style="font-size:11px;color:var(--rojo);margin-top:6px">⚠ Faltan precios: el costo real es mayor.<br>${r.faltan.slice(0,4).map(gastoEsc).join('<br>')}</p>`:''}
   <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="document.getElementById('modal-combo').remove()">Cancelar</button><button class="btn btn-primary" onclick="comboGuardar()">Guardar</button></div>
   ${_combo.id?`<button class="btn btn-secondary" style="width:100%;margin-top:8px;color:var(--rojo)" onclick="comboEliminar()">🗑 Eliminar combo</button>`:''}`;
+ comboSim();
  if(document.activeElement===document.body&&_combo.q){const e=document.getElementById('cb-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}}
+}
+// Simulador de tanda: con otro margen, cuánto cuesta, a cuánto se vende y cuánto queda por combo y en total.
+function comboSim(){
+ const out=document.getElementById('cb-sim-out');if(!out)return;
+ const cfg=getCosteoCfg(),m=parseFloat(_combo.simM!=null?_combo.simM:cfg.margenCombo),n=Math.max(1,parseInt(_combo.simN)||10);
+ if(!(m>=0&&m<100)){out.innerHTML='<p style="font-size:11px;color:var(--rojo)">El margen tiene que estar entre 0 y 99.</p>';return;}
+ const r=calcCombo({items:_combo.items},Object.assign({},cfg,{margenCombo:m}));
+ if(!(r.costo>0)){out.innerHTML='<p style="font-size:11px;color:var(--gris)">Sumá muebles al combo para ver la cuenta.</p>';return;}
+ const col=r.ganancia>=0?'var(--verde2)':'var(--rojo)';
+ out.innerHTML=`<div class="res-row"><span class="rl">Precio de cada combo</span><span class="rv">${fmt(r.precio)}</span></div>
+  <div class="res-row"><span class="rl">Ganancia real por combo</span><span class="rv" style="color:${col}">${fmt(r.ganancia)} · ${r.pctGan.toFixed(0)}%</span></div>
+  <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real de ${n} combos</span><span class="rv" style="color:${col}">${fmt(r.ganancia*n)}</span></div>
+  <div class="res-row"><span class="rl" style="font-size:11px">Plata que entra (${n} × precio)</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(r.precio*n)}</span></div>
+  <div class="res-row"><span class="rl" style="font-size:11px">Plata que ponés (materiales + mano de obra)</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(r.directo*n)}</span></div>`;
 }
 function comboBuscar(v){_combo.q=v;comboRender();const e=document.getElementById('cb-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}}
 function comboAgregar(pid){
