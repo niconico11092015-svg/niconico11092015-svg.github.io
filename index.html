@@ -2052,8 +2052,8 @@ function dpListado(piezas){
    o.piezas+=x.c;o.m2+=x.c*x.l/1000;return;
   }
   const k=(x.m||'Otro')+(x.e?' '+x.e+' mm':'');
-  const o=g[k]||(g[k]={mat:x.m||'Otro',e:x.e||0,piezas:0,m2:0});
-  o.piezas+=x.c;o.m2+=x.c*x.l*x.a/1e6;
+  const o=g[k]||(g[k]={mat:x.m||'Otro',e:x.e||0,piezas:0,m2:0,largoM:0});
+  o.piezas+=x.c;o.m2+=x.c*x.l*x.a/1e6;o.largoM+=x.c*x.l/1000;
  });
  return Object.keys(g).map(k=>{const o=g[k],t=(DP_MATS[o.mat]||{}).t;o.placas=t?o.m2/(t[0]*t[1]/1e6):null;o.tabla=t;o.k=k;return o;});
 }
@@ -2096,16 +2096,17 @@ function dpRender(){
   const cat=dpCatalogoM2(),catL=dpCatalogoLineal();
   body=L.length?`<div class="form-row"><label>Desperdicio para todos (%)</label><input type="number" min="0" step="0.5" value="${_dp.mermaTodos}" placeholder="0" onchange="dpMermaTodos(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">Se suma a los m² exactos. Podés ajustarlo en cada material.</div></div>`+
    L.map((o,gi)=>{
-    const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),tot=o.m2*(1+pct/100),CAT=o.lineal?catL:cat,sel=_dp.mapa[o.k]||(o.lineal?o.ml:null),mat=sel?CAT.find(m=>m.id===sel):null;
-    const sug=o.lineal?CAT.filter(dpEsPerfil):CAT.filter(m=>dpSugiere(m,o)),otros=o.lineal?CAT.filter(m=>!dpEsPerfil(m)):CAT.filter(m=>!dpSugiere(m,o));
+    const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),sel=_dp.mapa[o.k]||(o.lineal?o.ml:null),matL=sel?catL.find(m=>m.id===sel):null,mat=o.lineal?matL:(sel?(cat.find(m=>m.id===sel)||matL):null),lin=!!(o.lineal||(matL&&!cat.find(m=>m.id===sel)));
+    const medida=o.lineal?o.m2:(lin?o.largoM:o.m2),tot=medida*(1+pct/100),CAT=o.lineal?catL:cat;
+    const sug=o.lineal?catL.filter(dpEsPerfil):cat.filter(m=>dpSugiere(m,o)),otros=o.lineal?catL.filter(m=>!dpEsPerfil(m)):cat.filter(m=>!dpSugiere(m,o)),perf=o.lineal?[]:catL.filter(dpEsPerfil);
     const opt=m=>`<option value="${m.id}"${m.id===sel?' selected':''}>${gastoEsc(m.descripcion)}</option>`;
     return `<div style="background:var(--crema);border-radius:10px;padding:10px;margin-bottom:8px">
      <div style="font-size:13px;font-weight:700">${gastoEsc(o.k)} <span style="font-weight:400;font-size:11px;color:var(--gris)">· ${o.piezas} pieza(s)</span></div>
-     <div class="res-row"><span class="rl">${o.lineal?'Largo exacto':'Superficie exacta'}</span><span class="rv">${(Math.round(o.m2*1000)/1000).toFixed(3)} ${o.lineal?'m':'m²'}</span></div>
+     <div class="res-row"><span class="rl">${lin?'Largo exacto':'Superficie exacta'}</span><span class="rv">${(Math.round(medida*1000)/1000).toFixed(3)} ${lin?'m':'m²'}</span></div>
      <div class="form-grid"><div class="form-row"><label>Desperdicio (%)</label><input type="number" min="0" step="0.5" value="${pct}" onchange="dpMerma(${gi},this.value)"></div>
-      <div class="form-row"><label>A usar (${o.lineal?'m':'m²'})</label><input type="text" readonly value="${(Math.round(tot*1000)/1000).toFixed(3)}"></div></div>
-     <div class="form-row" style="margin-bottom:0"><label>Material de la lista de Materiales</label><select onchange="dpMapa(${gi},this.value)"><option value="">— elegir —</option>${sug.length?'<optgroup label="Sugeridos">'+sug.map(opt).join('')+'</optgroup>':''}<optgroup label="${o.lineal?'Otros en metros lineales':'Todos los materiales en m²'}">${otros.map(opt).join('')}</optgroup></select></div>
-     ${mat?`<div style="font-size:11px;color:var(--gris);margin-top:4px">${fmt(precioUsoMaterial(mat))} por ${o.lineal?'metro':'m²'} · costo estimado <b>${fmt(precioUsoMaterial(mat)*tot)}</b></div>`:'<div style="font-size:11px;color:var(--naranja);margin-top:4px">Elegí el material para pasarlo a la lista del producto.</div>'}</div>`;}).join('')+
+      <div class="form-row"><label>A usar (${lin?'m':'m²'})</label><input type="text" readonly value="${(Math.round(tot*1000)/1000).toFixed(3)}"></div></div>
+     <div class="form-row" style="margin-bottom:0"><label>Material de la lista de Materiales</label><select onchange="dpMapa(${gi},this.value)"><option value="">— elegir —</option>${sug.length?'<optgroup label="Sugeridos">'+sug.map(opt).join('')+'</optgroup>':''}${perf.length?'<optgroup label="Tirantes y puntales (se compran por metro lineal)">'+perf.map(opt).join('')+'</optgroup>':''}<optgroup label="${o.lineal?'Otros en metros lineales':'Todos los materiales en m²'}">${otros.map(opt).join('')}</optgroup></select></div>
+     ${mat?`<div style="font-size:11px;color:var(--gris);margin-top:4px">${fmt(precioUsoMaterial(mat))} por ${lin?'metro':'m²'} · costo estimado <b>${fmt(precioUsoMaterial(mat)*tot)}</b></div>`:'<div style="font-size:11px;color:var(--naranja);margin-top:4px">Elegí el material para pasarlo a la lista del producto.</div>'}</div>`;}).join('')+
    `<button class="btn btn-primary" style="width:100%;margin-top:6px" onclick="dpPasarAMateriales()">📥 Pasar a Materiales del producto</button>
     <p style="font-size:10px;color:var(--gris);margin-top:8px">Pasa los m² con desperdicio a la tabla de Materiales del producto (solo materiales que se compran por m²). Si lo volvés a pasar, actualiza esas mismas filas, no las duplica. Después tocá Guardar en el producto.</p>`
    :'<p style="font-size:12px;color:var(--gris);text-align:center;padding:16px">Cargá piezas con largo y ancho para ver el listado.</p>';
@@ -2220,9 +2221,9 @@ function dpPasarAMateriales(){
  const L=dpGrupos(),catM2=dpCatalogoM2(),catLin=dpCatalogoLineal();
  let n=0;const sin=[];
  L.forEach(o=>{
-  const mat=(o.lineal?catLin:catM2).find(m=>m.id===(_dp.mapa[o.k]||(o.lineal?o.ml:null)));
+  const id=_dp.mapa[o.k]||(o.lineal?o.ml:null),matM=catM2.find(m=>m.id===id),matLn=catLin.find(m=>m.id===id),mat=o.lineal?matLn:(matM||matLn);
   if(!mat){sin.push(o.k);return;}
-  const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),cant=Math.round(o.m2*(1+pct/100)*1000)/1000;
+  const pct=_dp.merma[o.k]!=null?_dp.merma[o.k]:(parseFloat(_dp.mermaTodos)||0),porMetro=o.lineal||(!matM&&!!matLn),cant=Math.round((porMetro?(o.lineal?o.m2:o.largoM):o.m2)*(1+pct/100)*1000)/1000;
   const fila=[...cont.querySelectorAll('.prm-fila')].find(f=>f.dataset.dp===o.k);
   if(fila){fila.dataset.materialId=mat.id;fila.querySelector('.prm-nombre').value=mat.descripcion;fila.querySelector('.prm-cant').value=cant;}
   else{
