@@ -1793,6 +1793,8 @@ function abrirModalAjustesPrecios(){
   ${campo('ap-c6','Recargo 6 cuotas (%)',cfg.recargo6Cuotas)}
   ${campo('ap-tasa','Tasa fija (%)',Math.round((cfg.tasaFija||0)*10000)/100,'Costos indirectos aplicados sobre materiales + mano de obra')}
   ${campo('ap-hora','Costo de mano de obra por hora ($)',cfg.costoHoraManoObra||0)}
+  ${campo('ap-iibb','Ingresos Brutos sobre las ventas (%)',cfg.iibbPct||0,'Hoy en 0 porque no lo estás pagando. Cuando lo regularices, poné la alícuota que te indique tu contador: se descuenta de la ganancia real.')}
+  ${campo('ap-cobro','Costo de cobrar (tarjeta, impuestos bancarios) (%)',cfg.cobroPct||0,'Promedio de lo que te descuentan al cobrar. En 0 = no se descuenta nada.')}
   <div style="margin-top:6px;padding:10px;background:var(--crema);border-radius:10px"><div style="font-size:12px;font-weight:700;margin-bottom:4px">💰 Ganancia real de cada combo con este margen</div><div id="ap-combos"></div></div>
   <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="document.getElementById('modal-ajustes-precios').remove()">Cancelar</button><button class="btn btn-primary" onclick="guardarAjustesPrecios()">Guardar</button></div></div>`;
  document.body.appendChild(overlay);
@@ -1809,9 +1811,10 @@ function apCombosActualizar(){
 }
 function guardarAjustesPrecios(){
  const v=id=>parseFloat(document.getElementById(id)?.value);
- const nuevos={margenMinorista:v('ap-min'),margenMayorista:v('ap-may'),margenCombo:v('ap-combo'),recargo3Cuotas:v('ap-c3'),recargo6Cuotas:v('ap-c6'),tasaFija:v('ap-tasa')/100,costoHoraManoObra:v('ap-hora')};
+ const nuevos={margenMinorista:v('ap-min'),margenMayorista:v('ap-may'),margenCombo:v('ap-combo'),recargo3Cuotas:v('ap-c3'),recargo6Cuotas:v('ap-c6'),tasaFija:v('ap-tasa')/100,costoHoraManoObra:v('ap-hora'),iibbPct:v('ap-iibb')||0,cobroPct:v('ap-cobro')||0};
  if(Object.values(nuevos).some(x=>isNaN(x)||x<0)){alert('Revisá los valores: tienen que ser números de 0 en adelante.');return;}
  if(['margenMinorista','margenMayorista','margenCombo'].some(k=>nuevos[k]>=100)){alert('Un margen no puede ser 100% o más.');return;}
+ if(nuevos.iibbPct+nuevos.cobroPct>=60){alert('Ingresos Brutos + costo de cobro no pueden sumar 60% o más: revisá los valores.');return;}
  const cfg=getCosteoCfg();
  const historial=(cfg.historial||[]).slice();
  Object.keys(nuevos).forEach(k=>{
@@ -2466,8 +2469,8 @@ function calcCombo(cb,cfg,idx){
  });
  const m=cfg.margenCombo;
  const precio=(m>0&&m<100)?costo/(1-m/100):costo;
- const ganancia=precio-costo,gananciaBruta=precio-directo;
- return{costo,directo,fijos:costo-directo,precio,sumaMin,ahorro:sumaMin>0?1-precio/sumaMin:0,margen:m,faltan,lineas,ganancia,gananciaBruta,pctGan:precio>0?ganancia/precio*100:0};
+ const impVenta=precio*((cfg.iibbPct||0)+(cfg.cobroPct||0))/100,ganancia=precio-costo-impVenta,gananciaBruta=precio-directo-impVenta;
+ return{costo,directo,fijos:costo-directo,impVenta,precio,sumaMin,ahorro:sumaMin>0?1-precio/sumaMin:0,margen:m,faltan,lineas,ganancia,gananciaBruta,pctGan:precio>0?ganancia/precio*100:0};
 }
 function comboDescripcion(cb){
  return(cb.items||[]).map(it=>{const p=getProductos().find(x=>x.id===it.productoId);return p?((parseFloat(it.cant)||0)+'× '+p.nombre):'';}).filter(Boolean).join(' + ');
@@ -2517,7 +2520,8 @@ function comboRender(){
    <div class="res-row"><span class="rl">Costo directo (materiales + mano de obra)</span><span class="rv">${fmt(r.directo)}</span></div>
    <div class="res-row"><span class="rl">+ Costos fijos (tasa ${Math.round((cfg.tasaFija||0)*100)}%)</span><span class="rv">${fmt(r.fijos)}</span></div>
    <div class="res-row"><span class="rl">Costo total</span><span class="rv">${fmt(r.costo)}</span></div>
-   <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real (precio − costo total)</span><span class="rv" style="color:${r.ganancia>=0?'var(--verde2)':'var(--rojo)'}">${fmt(r.ganancia)} · ${r.pctGan.toFixed(0)}%</span></div>
+   ${r.impVenta>0?`<div class="res-row"><span class="rl">− Ingresos Brutos y costo de cobro (${((cfg.iibbPct||0)+(cfg.cobroPct||0)).toFixed(1)}% del precio)</span><span class="rv">-${fmt(r.impVenta)}</span></div>`:''}
+   <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real (precio − costos${r.impVenta>0?' − impuestos':''})</span><span class="rv" style="color:${r.ganancia>=0?'var(--verde2)':'var(--rojo)'}">${fmt(r.ganancia)} · ${r.pctGan.toFixed(0)}%</span></div>
    <div class="res-row"><span class="rl" style="font-size:11px">Ganancia antes de costos fijos</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(r.gananciaBruta)}</span></div>
   </div>
   <div style="margin-top:10px;padding:10px;background:var(--crema);border-radius:10px">
@@ -3763,8 +3767,9 @@ function presupDeOT(ot){
 function gananciaPresup(p){
  const c=p&&p.costeo;if(!c||!(c.costoTotal>0))return null;
  const precio=parseFloat(p.total)||0;if(!(precio>0))return null;
- const directo=c.costoDirecto||0,fijos=Math.max(0,c.costoTotal-directo),neto=precio-c.costoTotal;
- return{precio,mat:c.costoMateriales||0,mo:c.costoManoObra||0,directo,fijos,costoTotal:c.costoTotal,bruta:precio-directo,neto,margen:neto/precio*100,markup:c.costoTotal>0?precio/c.costoTotal:0};
+ const cf=getCosteoCfg(),imp=precio*((cf.iibbPct||0)+(cf.cobroPct||0))/100;
+ const directo=c.costoDirecto||0,fijos=Math.max(0,c.costoTotal-directo),neto=precio-c.costoTotal-imp;
+ return{precio,mat:c.costoMateriales||0,mo:c.costoManoObra||0,directo,fijos,imp,costoTotal:c.costoTotal,bruta:precio-directo-imp,neto,margen:neto/precio*100,markup:c.costoTotal>0?precio/c.costoTotal:0};
 }
 function gananciaPresupHtml(g){
  if(!g)return'';
@@ -3772,6 +3777,7 @@ function gananciaPresupHtml(g){
  return`<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--crema3,#ddd)">
  <div class="res-row"><span class="rl">Precio al cliente</span><span class="rv">${fmt(g.precio)}</span></div>
  <div class="res-row"><span class="rl">− Costo total (materiales + mano de obra + fijos)</span><span class="rv" style="color:var(--rojo)">-${fmt(g.costoTotal)}</span></div>
+ ${g.imp>0?`<div class="res-row"><span class="rl">− Ingresos Brutos y costo de cobro</span><span class="rv" style="color:var(--rojo)">-${fmt(g.imp)}</span></div>`:''}
  <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real estimada · ${g.margen.toFixed(0)}% del precio</span><span class="rv" style="color:${col}">${fmt(g.neto)}</span></div>
  <div class="res-row"><span class="rl" style="font-size:11px">Ganancia antes de costos fijos</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(g.bruta)}</span></div>
  <div class="res-row"><span class="rl" style="font-size:11px">Markup real (precio ÷ costo)</span><span class="rv" style="font-size:12px;font-weight:400">×${g.markup.toFixed(2)}</span></div></div>`;
@@ -5496,8 +5502,9 @@ function restaurarDePapelera(papId){
  const pap=getPapelera();
  const idx=pap.findIndex(p=>p.id===papId);
  if(idx<0)return;
- if(!confirm('¿Restaurar este registro a su módulo original?'))return;
  const entrada=pap[idx];
+ if(entrada.tipo==='materiales'&&matBuscarDuplicado(entrada.data.descripcion,entrada.data.proveedor,null)){alert('Ese material ya existe en la lista (mismo nombre y proveedor). No se restaura para no duplicar.');return;}
+ if(!confirm('¿Restaurar este registro a su módulo original?'))return;
  const lista=DB.get(entrada.tipo);
  lista.push(entrada.data);
  DB.set(entrada.tipo,lista);
@@ -5511,7 +5518,7 @@ function eliminarDefinitivo(papId){
  DB.set('papelera',getPapelera().filter(p=>p.id!==papId));
  renderPapelera();
 }
-const ETIQUETA_TIPO_PAPELERA={presupuestos:'PRE',cuentas:'CC',ordenes:'OT',pedidos:'PED',gastos:'GAS',ventas:'VEN',productos:'PRO'};
+const ETIQUETA_TIPO_PAPELERA={presupuestos:'PRE',cuentas:'CC',ordenes:'OT',pedidos:'PED',gastos:'GAS',ventas:'VEN',productos:'PRO',materiales:'MAT'};
 function renderPapelera(){
  const cont=document.getElementById('papelera-content');
  if(!cont)return;
@@ -5521,7 +5528,7 @@ function renderPapelera(){
  if(!pap.length){cont.innerHTML='<div class="empty-state"><div class="e-ico">🗑️</div><p>La papelera está vacía.</p></div>';return;}
  cont.innerHTML=pap.slice().reverse().map(p=>{
   const d=p.data||{};
-  const nombre=(((d.apellido||'')+' '+(d.nombre||'')).trim())||d.proveedor||d.cliente||d.desc||'(sin nombre)';
+  const nombre=(((d.apellido||'')+' '+(d.nombre||'')).trim())||d.descripcion||d.proveedor||d.cliente||d.desc||'(sin nombre)';
   const etiqueta=ETIQUETA_TIPO_PAPELERA[p.tipo]||p.tipo;
   return `<div class="item-card" style="border-left-color:var(--gris)">
     <div class="item-top"><span class="item-codigo">${etiqueta}${d.num?'-'+String(d.num).padStart(3,'0'):''}</span><span class="item-fecha">Eliminado ${fmtF(p.fecha)}</span></div>
@@ -6137,6 +6144,88 @@ function buscarMaterialPorNombre(nombre){
  const key=normalizarNombreMaterial(nombre);
  return getMateriales().find(m=>normalizarNombreMaterial(m.descripcion)===key)||null;
 }
+// ── Duplicados de materiales: mismo nombre + mismo proveedor (aunque el precio difiera) ──
+function matClave(m){
+ const prov=normalizarNombreMaterial(m.proveedor)||('id'+(m.proveedorId||''));
+ return normalizarNombreMaterial(m.descripcion).replace(/\s+/g,' ')+'|'+(m.proveedor||m.proveedorId?prov:'');
+}
+function matBuscarDuplicado(descripcion,proveedor,exceptoId){
+ const k=matClave({descripcion,proveedor});
+ return getMateriales().find(x=>x.id!==exceptoId&&matClave(x)===k)||null;
+}
+// Agrupa y decide cuál se queda: el más recientemente actualizado; si empatan, el que tiene stock; luego el id menor.
+function matGruposDuplicados(){
+ const g=new Map();
+ getMateriales().forEach(m=>{const k=matClave(m);if(!g.has(k))g.set(k,[]);g.get(k).push(m);});
+ const out=[];
+ g.forEach(arr=>{
+  if(arr.length<2)return;
+  const orden=arr.slice().sort((a,b)=>((b.updatedAt||0)-(a.updatedAt||0))||((b.stock||0)-(a.stock||0))||(a.id-b.id));
+  out.push({queda:orden[0],sobran:orden.slice(1)});
+ });
+ return out;
+}
+function matRemapIds(mapa){
+ // mapa: {idViejo:idNuevo}. Recorre todas las colecciones y cambia cualquier referencia a un material eliminado.
+ let cambios=0;
+ const re=/^material:(\d+)$/;
+ const rec=(o,clave)=>{
+  if(Array.isArray(o)){o.forEach((x,i)=>{if(x&&typeof x==='object')rec(x,clave);else if(typeof x==='string'){const mm=re.exec(x);if(mm&&mapa[mm[1]]){o[i]='material:'+mapa[mm[1]];cambios++;}}});return;}
+  if(!o||typeof o!=='object')return;
+  Object.keys(o).forEach(k=>{
+   const v=o[k];
+   if(k==='materialId'&&v!=null&&mapa[v]!==undefined){o[k]=mapa[v];cambios++;}
+   else if(k==='mapa'&&v&&typeof v==='object'&&!Array.isArray(v)){Object.keys(v).forEach(kk=>{if(mapa[v[kk]]!==undefined){v[kk]=mapa[v[kk]];cambios++;}});}
+   else if(typeof v==='string'){const mm=re.exec(v);if(mm&&mapa[mm[1]]){o[k]='material:'+mapa[mm[1]];cambios++;}}
+   else if(v&&typeof v==='object')rec(v,k);
+  });
+ };
+ CLAVES_SYNC.forEach(k=>{
+  if(k==='materiales'||k==='papelera')return;
+  const d=DB.get(k);
+  if(!d||typeof d!=='object')return;
+  const antes=cambios;
+  rec(d,k);
+  if(cambios>antes)DB.set(k,d);
+ });
+ return cambios;
+}
+function matResumenDuplicados(){
+ const grupos=matGruposDuplicados();
+ const sobran=grupos.reduce((a,g)=>a+g.sobran.length,0);
+ const conflictos=grupos.filter(g=>g.sobran.some(x=>(x.costoUnitario||0)!==(g.queda.costoUnitario||0)||(x.stock||0)!==(g.queda.stock||0)));
+ return{grupos,sobran,conflictos};
+}
+function limpiarDuplicadosMateriales(){
+ const r=matResumenDuplicados();
+ if(!r.sobran){alert('No hay materiales duplicados.');return;}
+ let msg=`Se encontraron ${r.grupos.length} materiales repetidos (mismo nombre y mismo proveedor). Se van a quitar ${r.sobran} copias y se deja 1 de cada uno.\n\nSe conserva la copia más recientemente actualizada. Todo lo que apuntaba a una copia quitada (productos, despieces, presupuestos, órdenes, gastos) pasa a apuntar a la que queda. Las copias quitadas van a la Papelera 30 días.`;
+ if(r.conflictos.length){
+  msg+=`\n\n⚠ ${r.conflictos.length} tienen precio o stock distinto entre copias; se queda el dato de la más reciente:\n`+r.conflictos.slice(0,8).map(g=>{
+   const d=g.sobran.find(x=>(x.costoUnitario||0)!==(g.queda.costoUnitario||0)||(x.stock||0)!==(g.queda.stock||0));
+   return `• ${g.queda.descripcion}: queda ${fmt(g.queda.costoUnitario||0)} (stock ${g.queda.stock||0}), se descarta ${fmt(d.costoUnitario||0)} (stock ${d.stock||0})`;
+  }).join('\n')+(r.conflictos.length>8?`\n… y ${r.conflictos.length-8} más`:'');
+ }
+ if(!confirm(msg+'\n\n¿Limpiar duplicados?'))return;
+ const mapa={};const quitar=new Set();
+ r.grupos.forEach(g=>{
+  // Si la que queda no tiene stock pero otra copia sí, no se pierde el stock.
+  const maxStock=Math.max(g.queda.stock||0,...g.sobran.map(x=>x.stock||0));
+  if(!(g.queda.stock>0)&&maxStock>0)g.queda.stock=maxStock;
+  g.sobran.forEach(x=>{mapa[x.id]=g.queda.id;quitar.add(x.id);});
+ });
+ const lista=getMateriales();
+ const pap=DB.get('papelera');
+ const expira=new Date(Date.now()+30*86400000).toISOString().split('T')[0];
+ const quitados=lista.filter(m=>quitar.has(m.id));
+ quitados.forEach(m=>pap.push({id:DB.nuevoId(),tipo:'materiales',itemId:m.id,data:m,fecha:hoy(),expira}));
+ const refs=matRemapIds(mapa);
+ DB.set('materiales',lista.filter(m=>!quitar.has(m.id)));
+ DB.set('papelera',pap);
+ renderMateriales();
+ if(typeof actualizarStats==='function')actualizarStats();
+ alert(`Listo: se quitaron ${quitados.length} duplicados y se actualizaron ${refs} referencias.`);
+}
 // Importación única, no destructiva: si ya existen materiales cargados (importados o agregados a mano)
 // no vuelve a correr. Cada material queda vinculado a su proveedor (se crea o reutiliza la entidad Proveedor).
 function migrarMateriales(){
@@ -6167,6 +6256,8 @@ function renderMateriales(){
  let lista=getMateriales().slice().sort((a,b)=>(a.descripcion||'').localeCompare(b.descripcion||''));
  if(filtro)lista=lista.filter(m=>`${m.descripcion} ${m.proveedor}`.toLowerCase().includes(filtro));
  let html='<button class="btn btn-secondary" style="width:100%;margin-bottom:10px" onclick="abrirModalMaterialForm(null)">＋ Nuevo material</button>';
+ const _dup=matResumenDuplicados();
+ if(_dup.sobran)html+=`<div style="background:#fff4e0;border:1px solid #e0a030;border-radius:10px;padding:10px;margin-bottom:10px;font-size:13px">⚠ Hay <b>${_dup.sobran}</b> materiales duplicados (mismo nombre y mismo proveedor).<button class="btn btn-danger" style="width:100%;margin-top:8px" onclick="limpiarDuplicadosMateriales()">🧹 Limpiar duplicados</button></div>`;
  if(!lista.length){html+='<div class="empty-state"><div class="e-ico">🪵</div><p>Todavía no hay materiales cargados.</p></div>';cont.innerHTML=html;return;}
  html+=lista.map(m=>{
  const stock=m.stock||0;
@@ -6340,6 +6431,11 @@ function guardarMaterialForm(materialId){
  const usoTipeado=convTipo?0:(parseFloat(document.getElementById('mmf-uso')?.value)||0);
  const provNombre=(document.getElementById('mmf-prov')?.value||'').trim();
  const lista=getMateriales();
+ const _dup=matBuscarDuplicado(descripcion,provNombre,materialId||null);
+ if(_dup){
+  if((_dup.costoUnitario||0)===costoUnitario){alert(`Ya existe "${_dup.descripcion}" con el proveedor ${_dup.proveedor||'(sin proveedor)'} y el mismo precio. No se puede duplicar. Buscalo en la lista y editalo.`);return;}
+  alert(`Ya existe "${_dup.descripcion}" con el proveedor ${_dup.proveedor||'(sin proveedor)'} (precio cargado ${fmt(_dup.costoUnitario||0)}). No se duplica: editá ese material para actualizar el precio, o usá otro proveedor si es otra tienda.`);return;
+ }
  if(materialId){
  const m=lista.find(x=>x.id===materialId);
  if(m){
@@ -7520,7 +7616,7 @@ function calcRentabilidad(){
 // sirve para decidir CUÁNDO conviene ajustar la tasa, pero no se aplica automático al precio.
 function getCosteoCfg(){
  const arr=DB.get('costeo_config');
- const base={tasaFija:0.5,costoHoraManoObra:0,historial:[],margenMinorista:37,margenMayorista:20,margenCombo:30,recargo3Cuotas:29,recargo6Cuotas:44.5};
+ const base={tasaFija:0.5,costoHoraManoObra:0,historial:[],margenMinorista:37,margenMayorista:20,margenCombo:30,recargo3Cuotas:29,recargo6Cuotas:44.5,iibbPct:0,cobroPct:0};
  if(Array.isArray(arr)&&arr[0])return{...base,...arr[0]};
  return base;
 }
