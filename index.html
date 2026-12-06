@@ -3992,6 +3992,10 @@ function buildFormPresup(num,item){
     <div class="tabla-total"><span>TOTAL</span><span class="tv" id="fp-total">$ 0</span></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px"><button class="add-row-btn" style="margin-top:0" onclick="agregarFilaPresup()">＋ Agregar ítem</button><button class="add-row-btn" style="margin-top:0" onclick="abrirSelectorProducto()">📋 De la lista de precios</button></div>
   </div>
+  <div class="form-card"><h3>🪑 Diseño de muebles (HitHub)</h3>
+    <p style="font-size:12px;color:var(--gris);margin-bottom:10px">${item?'Se guardan los cambios del presupuesto y se abre HitHub para diseñar o editar los muebles de este presupuesto.':'Se guarda el presupuesto (hace falta apellido o nombre del cliente) y se abre HitHub para diseñar el mueble.'}</p>
+    <button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick="disenarDesdeForm(${num})">💾 Guardar y diseñar con HitHub</button>
+  </div>
   <div class="form-card"><h3>💳 Condición de pago</h3>
     <div class="form-row"><label>Forma de pago</label>
       <select id="fp-condpago" onchange="toggleCondPago()">
@@ -4752,6 +4756,10 @@ function descontarStockPresupuesto(obj){
  DB.set('materiales',lista);
  return negativos;
 }
+function disenarDesdeForm(num){
+ window._hhTrasGuardar=true;
+ try{guardarPresup(num);}finally{window._hhTrasGuardar=false;}
+}
 function guardarPresup(num){
  try{
  guardarPresupInterno(num);
@@ -4832,11 +4840,11 @@ function guardarPresupInterno(num){
  crearOTdesdePresup(obj);
  }catch(e){
  alert('⚠️ No se pudo crear la Orden de Trabajo automáticamente.\nDetalle: '+e.message+'\n\nEl presupuesto quedó guardado como Aprobado igual. Podés crear la Orden manualmente desde Órdenes de Trabajo.');
- DB.set('borrador_presupuesto',[]); volverDeForm(); actualizarStats();
+ DB.set('borrador_presupuesto',[]); actualizarStats(); if(window._hhTrasGuardar){window._hhTrasGuardar=false;abrirHitHub('presupuesto',obj.id,null);}else volverDeForm();
  }
  return;
  }
- DB.set('borrador_presupuesto',[]); volverDeForm(); actualizarStats();
+ DB.set('borrador_presupuesto',[]); actualizarStats(); if(window._hhTrasGuardar){window._hhTrasGuardar=false;abrirHitHub('presupuesto',obj.id,null);}else volverDeForm();
 }
 
 
