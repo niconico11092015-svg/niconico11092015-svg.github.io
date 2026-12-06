@@ -566,7 +566,7 @@ const _cache = {};
 
 
 // Sincronización en tiempo real — escucha cambios de Firebase
-const CLAVES_SYNC = ['presupuestos','cuentas','ordenes','pedidos','empleados_horas','proveedores','cat_materiales','cat_piezas','cat_herrajes','movimientos','pagos_fijos','finanzas_config','produccion_config','papelera','contadores','clientes','costeo_config','materiales','fondos_config','personal','agenda_notas','gastos','ventas','productos','ahorro_usd','combos'];
+const CLAVES_SYNC = ['presupuestos','cuentas','ordenes','pedidos','empleados_horas','proveedores','cat_materiales','cat_piezas','cat_herrajes','movimientos','pagos_fijos','finanzas_config','produccion_config','papelera','contadores','clientes','costeo_config','materiales','fondos_config','personal','agenda_notas','gastos','ventas','productos','ahorro_usd','combos','disenos'];
 
 
 // ══ OFFLINE / COLA DE CAMBIOS PENDIENTES ══
@@ -1891,6 +1891,7 @@ function renderProducto(){
   <div class="form-card"><h3>📷 Foto de referencia</h3><div id="pr-foto-box"></div>
    <label class="btn btn-azul" style="text-align:center;cursor:pointer;display:block;margin-top:8px">Subir o sacar foto<input type="file" accept="image/*" style="display:none" onchange="prFotoElegir(this)"></label></div>
   <div class="form-card"><h3>🧩 Despiece y plano</h3><p id="pr-dp-txt" style="font-size:12px;color:var(--gris);margin-bottom:10px">${p&&(p.despiece||[]).length?(p.despiece||[]).length+' pieza(s) cargadas.':'Todavía sin despiece.'} Listado de materiales y plano 2D.${p?'':' Se guarda junto con el producto.'}</p><button class="btn btn-azul" style="width:100%" onclick="abrirDespiece(${p?p.id:'null'})">Abrir despiece</button></div>
+  ${p?dsCardHtml('producto',p.id,false).replace(/<\/div>$/,'<p style="font-size:11px;color:var(--gris);margin-top:8px">Guardá los cambios del producto antes de abrir HitHub: al volver, la pantalla se recarga.</p></div>'):'<div class="form-card"><h3>🪑 Diseño de muebles (HitHub)</h3><p style="font-size:12px;color:var(--gris)">Guardá el producto para poder diseñarlo con HitHub.</p></div>'}
   <div class="btn-row" style="margin-bottom:24px">
    ${p?`<button class="btn btn-danger" onclick="eliminarProducto(${p.id})">🗑</button><button class="btn btn-secondary" onclick="duplicarProducto(${p.id})">Duplicar</button>`:''}
    <button class="btn btn-secondary" onclick="irA('precios')">Cancelar</button>
@@ -5153,6 +5154,87 @@ function cfgModoTexto(){return getProdCfg().modo==='individual'?'por carpintero'
 
 // ══ DETALLE ══
 let detalleActual={tipo:'',id:0};
+// ══ DISEÑOS (HitHub) — diseño codificado de cada mueble, ligado a un presupuesto o a un producto del listado de precios ══
+// Cada diseño: {id,n,tipo,cont,dueno:{tipo:'presupuesto'|'producto',id},vigente,versiones:[{v,fecha,motivo,mueble,hoja,svg:[hoja1,hoja2]}]}.
+// Se guarda en su propia lista ('disenos') para no volver pesada la de presupuestos; la OT llega al diseño por su presupuesto.
+function getDisenos(dt,id){return(DB.get('disenos')||[]).filter(d=>d&&d.dueno&&d.dueno.tipo===dt&&d.dueno.id===id).sort((a,b)=>(a.n||0)-(b.n||0));}
+function dsEtiqueta(d){return 'Mueble '+d.n+' · '+d.tipo+' '+d.cont;}
+function dsVig(d,v){const n=v||d.vigente;return(d.versiones||[]).find(x=>x.v===n)||null;}
+function dsCardHtml(dt,id,soloVer){
+ const ds=getDisenos(dt,id);
+ if(!ds.length&&soloVer)return'';
+ const idj=JSON.stringify(id);
+ let h='<div class="form-card"><h3>🪑 Diseño de muebles (HitHub)</h3>';
+ if(!ds.length)h+='<p style="font-size:12px;color:var(--gris)">Todavía no hay muebles diseñados.</p>';
+ ds.forEach(d=>{
+  const v=dsVig(d)||{},m=v.mueble||{};
+  const med=m.ancho?`${m.ancho} × ${m.alto} × ${m.prof} mm · `:'';
+  const car=v.hoja?[v.hoja.tir&&('Tirador: '+v.hoja.tir),v.hoja.bis&&('Bisagras: '+v.hoja.bis),v.hoja.cor&&('Correderas: '+v.hoja.cor)].filter(Boolean).join(' · '):'';
+  h+=`<div class="res-row" style="align-items:flex-start;gap:8px;flex-wrap:wrap"><div style="flex:1;min-width:150px"><div style="font-weight:700">${gastoEsc(dsEtiqueta(d))}</div>
+   <div style="font-size:11px;color:var(--gris)">${gastoEsc(med)}versión ${d.vigente} de ${(d.versiones||[]).length} · ${fmtF(v.fecha)}</div>
+   ${car?`<div style="font-size:11px;color:var(--gris)">${gastoEsc(car)}</div>`:''}
+   ${v.motivo&&d.versiones.length>1?`<div style="font-size:11px;color:var(--gris)">Último cambio: ${gastoEsc(v.motivo)}</div>`:''}</div>
+   <button class="btn btn-secondary" style="flex:none;padding:6px 10px;font-size:12px" onclick="dsVerHoja('${d.id}')">📄 Hoja</button>
+   ${soloVer?'':`<button class="btn btn-secondary" style="flex:none;padding:6px 10px;font-size:12px" onclick='abrirHitHub("${dt}",${idj},"${d.id}")'>✏️ Editar</button>`}
+   ${!soloVer&&(d.versiones||[]).length>1?`<details style="flex-basis:100%;margin-top:4px"><summary style="font-size:12px;cursor:pointer">🕘 Versiones (${d.versiones.length})</summary>${d.versiones.slice().reverse().map(x=>`<div style="display:flex;gap:6px;align-items:center;font-size:11px;padding:4px 0;border-top:1px solid var(--borde,#e5dccb)"><span style="flex:1">v${x.v}${x.v===d.vigente?' (vigente)':''} · ${fmtF(x.fecha)} · ${gastoEsc(x.motivo||'')}</span><button class="btn btn-secondary" style="flex:none;padding:3px 8px;font-size:11px" onclick="dsVerHoja('${d.id}',${x.v})">Ver</button>${x.v===d.vigente?'':`<button class="btn btn-secondary" style="flex:none;padding:3px 8px;font-size:11px" onclick="dsRestaurar('${d.id}',${x.v})">Restaurar</button>`}</div>`).join('')}</details>`:''}</div>`;
+ });
+ if(!soloVer)h+=`<button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick='abrirHitHub("${dt}",${idj},null)'>＋ Diseñar mueble con HitHub</button>`;
+ return h+'</div>';
+}
+// Abre las hojas de taller (versión vigente, o la que se pida) en una ventana lista para imprimir en A3 apaisada.
+function dsVerHoja(disenoId,ver){
+ const d=(DB.get('disenos')||[]).find(x=>x.id===disenoId);
+ const v=d&&dsVig(d,ver);
+ if(!v||!(v.svg||[]).length){alert('Este diseño no tiene hoja guardada.');return;}
+ const w=window.open('','_blank');
+ if(!w){alert('El navegador bloqueó la ventana. Permití las ventanas emergentes para ver la hoja.');return;}
+ w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${gastoEsc(dsEtiqueta(d))} · hoja de taller</title><style>@page{size:A3 landscape;margin:0}body{margin:0;background:#ddd;font-family:Arial,sans-serif}.bar{padding:8px 12px;background:#222;color:#fff;display:flex;gap:10px;align-items:center}.bar button{padding:6px 12px}.h{background:#fff;margin:8px auto;max-width:1300px;page-break-after:always}@media print{.bar{display:none}body{background:#fff}.h{margin:0;max-width:none}}</style></head><body><div class="bar"><b>${gastoEsc(dsEtiqueta(d))} · versión ${v.v}</b><button onclick="window.print()">Imprimir / guardar PDF (A3 apaisada)</button></div>${v.svg.map(x=>'<div class="h">'+x+'</div>').join('')}</body></html>`);
+ w.document.close();
+}
+// Restaurar una versión vieja la COPIA como versión nueva: el historial no se borra nunca.
+function dsRestaurar(disenoId,ver){
+ const lista=(DB.get('disenos')||[]).slice();
+ const d=lista.find(x=>x.id===disenoId);
+ const o=d&&dsVig(d,ver);
+ if(!o)return;
+ if(!confirm('¿Volver a la versión '+ver+' de "'+dsEtiqueta(d)+'"?\n\nSe guarda como una versión nueva y las demás quedan guardadas.'))return;
+ const nv=Math.max(...d.versiones.map(x=>x.v))+1;
+ d.versiones.push({v:nv,fecha:hoy(),motivo:'Restaurada la versión '+ver,mueble:JSON.parse(JSON.stringify(o.mueble)),hoja:JSON.parse(JSON.stringify(o.hoja||{})),svg:(o.svg||[]).slice()});
+ d.vigente=nv;d.updatedAt=Date.now();
+ DB.set('disenos',lista);
+ if(d.dueno.tipo==='presupuesto')verDetalle('presupuestos',d.dueno.id);
+ else if(d.dueno.tipo==='producto')abrirProducto(d.dueno.id);
+ mostrarToastSync('🕘 Versión '+ver+' restaurada como versión '+nv);
+}
+// Puente: la app prepara el contexto, abre HitHub (misma carpeta del sitio) y HitHub devuelve el diseño en 'hithub_salida'.
+function abrirHitHub(dt,id,disenoId){
+ const ex=getDisenos(dt,id);
+ const d=disenoId?ex.find(x=>x.id===disenoId):null;
+ let titulo='';
+ if(dt==='presupuesto'){const p=(DB.get('presupuestos')||[]).find(x=>x.id===id);if(p)titulo=`Presupuesto ${pre('presupuestos')}-${String(p.num).padStart(3,'0')} · ${(p.apellido||'')} ${(p.nombre||'')}`.trim();}
+ else{const pr=(DB.get('productos')||[]).find(x=>x.id===id);titulo='Producto: '+(pr?pr.nombre:'');}
+ try{localStorage.setItem('hithub_puente',JSON.stringify({ts:Date.now(),dueno:{tipo:dt,id},titulo,existentes:ex.map(x=>({n:x.n,tipo:x.tipo,cont:x.cont})),diseno:d||null}));}
+ catch(e){alert('No se pudo preparar el diseño: el navegador bloquea el almacenamiento.');return;}
+ location.href='hithub.html';
+}
+function recibirDeHitHub(){
+ let s=null;try{s=JSON.parse(localStorage.getItem('hithub_salida')||'null');}catch(e){}
+ const d=s&&s.diseno;
+ if(!d||!d.id||!d.dueno||d.dueno.id==null||!Array.isArray(d.versiones)||!d.versiones.length)return;
+ try{localStorage.removeItem('hithub_salida');localStorage.removeItem('hithub_puente');}catch(e){}
+ const lista=(DB.get('disenos')||[]).slice();
+ const i=lista.findIndex(x=>x.id===d.id);
+ if(i>=0){
+  if((lista[i].versiones||[]).length>d.versiones.length){alert('Ese diseño ya tiene más versiones guardadas que la que volvió de HitHub. No se pisó nada.');return;}
+  lista[i]=d;
+ }else lista.push(d);
+ d.updatedAt=Date.now();
+ DB.set('disenos',lista);
+ if(d.dueno.tipo==='presupuesto'&&(DB.get('presupuestos')||[]).some(p=>p.id===d.dueno.id)){pantalla='presupuestos';verDetalle('presupuestos',d.dueno.id);}
+ if(d.dueno.tipo==='producto'&&(DB.get('productos')||[]).some(p=>p.id===d.dueno.id)){pantalla='precios';abrirProducto(d.dueno.id);}
+ mostrarToastSync('🪑 Diseño guardado: '+dsEtiqueta(d)+' (versión '+d.vigente+')');
+}
+
 function verDetalle(tipo,id){
  detalleActual={tipo,id};
  const item=DB.get(tipo).find(i=>i.id===id);
@@ -5221,6 +5303,9 @@ function verDetalle(tipo,id){
  }
  }
 
+
+ if(tipo==='presupuestos')html+=dsCardHtml('presupuesto',id,false);
+ if(tipo==='ordenes'){const _pp=presupDeOT(item);if(_pp)html+=dsCardHtml('presupuesto',_pp.id,true);}
 
  if(tipo==='cuentas'){
  const tc=(item.compras||[]).reduce((a,c)=>a+((c.cant||0)*(c.precio||0)),0);
@@ -8553,6 +8638,7 @@ initSeguro(migrarPersonal,'migrarPersonal');
 initSeguro(purgarPapelera,'purgarPapelera');
 initSeguro(()=>{const b=document.getElementById('papelera-badge-mas');if(b)b.textContent=getPapelera().length;},'badge papelera');
 initSeguro(actualizarStats,'actualizarStats');
+initSeguro(recibirDeHitHub,'recibirDeHitHub');
 // Iniciar Firebase cuando el DOM esté listo
 window.addEventListener('load', ()=>{ initSeguro(initFirebase,'initFirebase'); initSeguro(iniciarSyncFirebase,'iniciarSyncFirebase'); });
 // App instalable y disponible sin conexión: el service worker guarda la app y sus librerías en el teléfono.
