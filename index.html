@@ -1140,7 +1140,7 @@ function aplicarCompraAMaterial(materialId,cantidad,precioUnitario){
  const lista=getMateriales(),m=lista.find(x=>x.id===materialId);
  if(!m)return null;
  m.stock=(m.stock||0)+(cantidad||0);
- if(precioUnitario>0){m.costoUnitario=precioUnitario;m.costoConEnvio=precioUnitario;}
+ if(precioUnitario>0){m.costoUnitario=precioUnitario;m.costoConEnvio=m.fletePct>0?Math.round(precioUnitario*(1+m.fletePct/100)*100)/100:precioUnitario;}
  m.updatedAt=Date.now();
  DB.set('materiales',lista);
  return{materialId,cantidad:cantidad||0};
@@ -1679,6 +1679,7 @@ function esMaterialDeArea(m){return!!m.porPlaca||['m²','pie²'].includes(String
 function piesTablon(m){return(m.anchoPulgTablon>0&&m.espesorPulgTablon>0&&m.largoMTablon>0)?m.anchoPulgTablon*m.espesorPulgTablon*m.largoMTablon*0.2734:0;}
 function unidadUsoMaterial(m){
  if(m.porPlaca)return m.unidadPlaca==='pie2'?'pie²':'m²';
+ if(m.porLineal)return 'ml';
  if(m.porEnvase)return 'litro';
  if(m.porTablon)return 'pie';
  return m.unidad||'u.';
@@ -1689,6 +1690,7 @@ function precioUsoMaterial(m){
   const mm2=m2Placa(m);
   if(mm2>0){const cant=m.unidadPlaca==='pie2'?mm2*10.7639:mm2;return cant>0?base/cant:0;}
  }
+ if(m.porLineal&&m.largoMl>0)return base/m.largoMl;
  if(m.porEnvase&&m.litrosEnvase>0)return base/m.litrosEnvase;
  if(m.porTablon){const pies=piesTablon(m);if(pies>0)return base/pies;}
  const f=m.factorUso>0?m.factorUso:factoresUsoPlanilla()[normalizarNombreMaterial(m.descripcion)];
@@ -6432,9 +6434,9 @@ function renderMateriales(){
  const pu=precioUsoMaterial(m);
  // Si el costo se cargó "por placa entera" o con un factor propio, el precio que usan los presupuestos
  // (precio de uso) es distinto del costo unitario tal cual se compra — se muestran los dos para que no se confundan.
- const unidadCompra=m.porPlaca?'placa':m.porEnvase?'envase':m.porTablon?'tablón':(m.unidad||'u.');
- const usoDistinto=m.porPlaca||m.porEnvase||m.porTablon||(m.factorUso>0)||factoresUsoPlanilla()[normalizarNombreMaterial(m.descripcion)];
- const detalleConv=m.porPlaca?` (${m.largoPlaca}×${m.anchoPlaca}mm)`:m.porEnvase?` (${m.litrosEnvase} L)`:m.porTablon?` (${m.anchoPulgTablon}"×${m.espesorPulgTablon}"×${m.largoMTablon}m)`:'';
+ const unidadCompra=m.porPlaca?'placa':m.porLineal?'pieza':m.porEnvase?'envase':m.porTablon?'tablón':(m.unidad||'u.');
+ const usoDistinto=m.porPlaca||m.porLineal||m.porEnvase||m.porTablon||(m.factorUso>0)||factoresUsoPlanilla()[normalizarNombreMaterial(m.descripcion)];
+ const detalleConv=m.porPlaca?` (${m.largoPlaca}×${m.anchoPlaca}mm)`:m.porLineal?` (${m.largoMl} m)`:m.porEnvase?` (${m.litrosEnvase} L)`:m.porTablon?` (${m.anchoPulgTablon}"×${m.espesorPulgTablon}"×${m.largoMTablon}m)`:'';
  const lineaUso=usoDistinto&&pu>0?` · <b>Precio de uso: ${fmt(pu)} / ${unidadUsoMaterial(m)}</b>`:'';
  return`<div class="item-card" onclick="verMaterial(${m.id})" style="cursor:pointer">
     <div class="item-top"><span class="item-codigo">🪵 ${unidadCompra}</span><span class="item-fecha">${m.proveedor||'Sin proveedor'}</span></div>
@@ -6452,10 +6454,10 @@ function verMaterial(materialId){
  overlay.id='modal-material';
  overlay.innerHTML=`<div class="modal-box">
     <h3>🪵 ${m.descripcion}</h3>
-    <p style="font-size:13px;color:var(--gris);margin-bottom:12px">Unidad de compra: ${m.porPlaca?'placa':m.porEnvase?'envase':m.porTablon?'tablón':(m.unidad||'—')}${m.porPlaca?` (${m.largoPlaca}×${m.anchoPlaca}mm = ${Math.round(m2Placa(m)*1000)/1000} m²)`:m.porEnvase?` (${m.litrosEnvase} L)`:m.porTablon?` (${m.anchoPulgTablon}"×${m.espesorPulgTablon}"×${m.largoMTablon}m = ${Math.round(piesTablon(m)*100)/100} pies)`:''}</p>
+    <p style="font-size:13px;color:var(--gris);margin-bottom:12px">Unidad de compra: ${m.porPlaca?'placa':m.porLineal?'pieza':m.porEnvase?'envase':m.porTablon?'tablón':(m.unidad||'—')}${m.porPlaca?` (${m.largoPlaca}×${m.anchoPlaca}mm = ${Math.round(m2Placa(m)*1000)/1000} m²)`:m.porLineal?` (${m.largoMl} m de largo)`:m.porEnvase?` (${m.litrosEnvase} L)`:m.porTablon?` (${m.anchoPulgTablon}"×${m.espesorPulgTablon}"×${m.largoMTablon}m = ${Math.round(piesTablon(m)*100)/100} pies)`:''}</p>
     <div class="res-row"><span class="rl">Costo unitario</span><span class="rv">${fmt(m.costoUnitario)}${(m.porPlaca||m.porEnvase||m.porTablon)?' / '+(m.porPlaca?'placa':m.porEnvase?'envase':'tablón'):''}</span></div>
-    <div class="res-row"><span class="rl">Costo con envío</span><span class="rv">${fmt(m.costoConEnvio)}</span></div>
-    ${m.precioVenta?`<div class="res-row"><span class="rl">Precio de venta</span><span class="rv">${fmt(m.precioVenta)}</span></div>`:''}
+    <div class="res-row"><span class="rl">Costo con envío</span><span class="rv">${fmt(m.costoConEnvio)}${m.fletePct>0?' · flete +'+m.fletePct+'%':''}</span></div>
+    ${m.precioVenta?`<div class="res-row"><span class="rl">Precio de venta</span><span class="rv">${fmt(m.precioVenta)} / ${unidadUsoMaterial(m)}${m.margenPct>0?' · +'+m.margenPct+'%':''}</span></div>`:''}
     ${m.precioPorM2?`<div class="res-row"><span class="rl">Precio por m²/unidad</span><span class="rv">${fmt(m.precioPorM2)}</span></div>`:''}
     <div class="res-row" style="font-weight:700"><span class="rl">Precio de uso (el que usan los presupuestos)</span><span class="rv">${fmt(precioUsoMaterial(m))} / ${unidadUsoMaterial(m)}</span></div>
     <div class="res-row"><span class="rl">Proveedor</span><span class="rv">${m.proveedor||'Sin asignar'}</span></div>
@@ -6500,7 +6502,7 @@ function guardarCompraMaterial(materialId){
  const m=lista.find(x=>x.id===materialId);
  if(!m)return;
  m.stock=(m.stock||0)+cantidad;
- if(costoNuevo>0)m.costoUnitario=costoNuevo;
+ if(costoNuevo>0){m.costoUnitario=costoNuevo;if(m.fletePct>0)m.costoConEnvio=Math.round(costoNuevo*(1+m.fletePct/100)*100)/100;}
  m.updatedAt=Date.now();
  DB.set('materiales',lista);
  if(costoNuevo>0){
@@ -6509,116 +6511,178 @@ function guardarCompraMaterial(materialId){
  document.getElementById('modal-compra-material').remove();
  renderMateriales();
 }
-// Alta/edición manual de un material — vos decidís cuándo actualizar el precio.
+// Alta/edición de un material. Se elige CÓMO SE USA (m², metro lineal, unidad, litro, pie de tablón u otra) y se cargan las
+// medidas de lo que se compra; el costo con envío (+ % de flete), el precio de uso y el precio de venta (+ % de ganancia) salen solos.
+function mmfTipoInicial(m){
+ if(!m)return'';
+ if(m.porPlaca)return'm2';if(m.porLineal)return'ml';if(m.porEnvase)return'litro';if(m.porTablon)return'tablon';
+ const u=String(m.unidad||'').trim().toLowerCase();
+ if(/^(ml|m|mts?|metros?)$/.test(u))return'ml';
+ if(/^m(²|2)$/.test(u))return'm2';
+ if(/^(u|un|unid|unidad|unidades)\.?$/.test(u))return'unidad';
+ return'otra';
+}
+function mmfNum(id){return parseFloat(String(document.getElementById(id)?.value||'').replace(',','.'))||0;}
+// Cuánto "de la unidad de uso" trae cada unidad que se compra: m² de una placa, metros de un tirante, litros de un envase, pies de un tablón.
+function mmfCantidad(){
+ const t=document.getElementById('mmf-tipo')?.value||'';
+ if(t==='m2'){const l=mmfNum('mmf-largo'),a=mmfNum('mmf-ancho'),pie=document.getElementById('mmf-uni-placa')?.value==='pie2';const m2=l>0&&a>0?(l/1000)*(a/1000):0;return{cant:pie?m2*10.7639:m2,label:pie?'pie²':'m²',medido:m2>0,m2};}
+ if(t==='ml'){const l=mmfNum('mmf-largoml');return{cant:l,label:'metro lineal',corto:'ml',medido:l>0};}
+ if(t==='litro'){const l=mmfNum('mmf-litros');return{cant:l,label:'litro',corto:'litro',medido:l>0};}
+ if(t==='tablon'){const a=mmfNum('mmf-tabl-ancho'),e=mmfNum('mmf-tabl-esp'),l=mmfNum('mmf-tabl-largo');const p=a>0&&e>0&&l>0?a*e*l*0.2734:0;return{cant:p,label:'pie',corto:'pie',medido:p>0};}
+ return{cant:0,label:t==='unidad'?'unidad':(document.getElementById('mmf-unidad-otra')?.value||'unidad'),medido:false};
+}
+function mmfCambioTipo(){
+ const t=document.getElementById('mmf-tipo')?.value||'';
+ [['m2','mmf-b-m2'],['ml','mmf-b-ml'],['litro','mmf-b-litro'],['tablon','mmf-b-tablon'],['otra','mmf-b-otra']].forEach(x=>{const e=document.getElementById(x[1]);if(e)e.style.display=t===x[0]?'':'none';});
+ const u=document.getElementById('mmf-uso-row');if(u)u.style.display=(t==='unidad'||t==='otra')?'':'none';
+ const r=document.getElementById('mmf-rend-row');if(r)r.style.display=t==='litro'?'':'none';
+ const sl=document.getElementById('mmf-stock-lbl');if(sl)sl.textContent='Stock actual'+({m2:' (en m²)',ml:' (en metros lineales)',litro:' (en litros)',tablon:' (en pies)',unidad:' (en unidades)'}[t]||'');
+ const h=document.getElementById('mmf-costo-lbl');if(h)h.textContent={m2:'Costo de la placa entera ($)',ml:'Costo de cada pieza entera ($)',litro:'Costo del envase ($)',tablon:'Costo del tablón ($)',unidad:'Costo por unidad ($)',otra:'Costo por unidad de compra ($)'}[t]||'Costo unitario ($)';
+ mmfCalc();
+}
+function mmfCalc(){
+ const t=document.getElementById('mmf-tipo')?.value||'';
+ const costo=mmfNum('mmf-costo'),flete=mmfNum('mmf-flete'),margen=mmfNum('mmf-margen');
+ const envio=costo>0?costo*(1+flete/100):0;
+ const q=mmfCantidad();
+ const sinMed=['m2','ml','litro','tablon'].includes(t)&&!q.medido;
+ const uso=envio>0?(q.medido?envio/q.cant:envio):0;
+ const venta=uso>0?uso*(1+margen/100):0;
+ const e=document.getElementById('mmf-resumen');if(!e)return;
+ const por=t==='m2'?q.label:t==='ml'?'metro lineal':t==='unidad'?'unidad':q.label;
+ let h='';
+ const fila=(a,b,neg)=>`<div class="res-row"${neg?' style="font-weight:700"':''}><span class="rl">${a}</span><span class="rv">${b}</span></div>`;
+ if(costo>0)h+=fila('Costo con envío (puesto en el galpón)',fmt(envio)+(flete>0?' · +'+flete+'%':''));
+ if(q.medido&&['m2','ml','litro','tablon'].includes(t))h+=fila('Cada unidad que comprás trae',(Math.round(q.cant*1000)/1000).toLocaleString('es-AR')+' '+q.label+(q.cant!==1&&t==='ml'?'s':'')).replace('metro lineals','metros');
+ if(uso>0)h+=fila('Precio de uso (el que usan los productos)',fmt(uso)+' / '+por,true);
+ if(venta>0&&margen>0)h+=fila('Precio de venta al cliente',fmt(venta)+' / '+por+' · +'+margen+'% sobre el costo con envío',true);
+ if(sinMed&&costo>0)h+=`<div style="font-size:11px;color:var(--amarillo);margin-top:4px">Falta cargar las medidas: sin ellas el precio de uso queda igual al costo con envío (como si ya viniera por ${por}).</div>`;
+ e.innerHTML=h||'<div style="font-size:12px;color:var(--gris)">Completá el costo para ver los precios.</div>';
+}
 function abrirModalMaterialForm(materialId){
  const m=materialId?getMateriales().find(x=>x.id===materialId):null;
+ const tipo=mmfTipoInicial(m);
+ // % de flete y % de ganancia: si el material es viejo (cargado con montos), se deducen de los montos guardados
+ let flete='',margen='';
+ if(m){
+  if(m.fletePct!=null&&m.fletePct!=='')flete=m.fletePct;
+  else if(m.costoUnitario>0&&m.costoConEnvio>0)flete=Math.round((m.costoConEnvio/m.costoUnitario-1)*1000)/10;
+  if(m.margenPct!=null&&m.margenPct!=='')margen=m.margenPct;
+  else{const u=precioUsoMaterial(m);if(m.precioVenta>0&&u>0){const d=Math.round((m.precioVenta/u-1)*1000)/10;if(isFinite(d)&&d>=-50&&d<=500)margen=d;}}
+  if(flete<0)flete='';
+ }
+ const unidadOtra=tipo==='otra'?(m?.unidad||''):'';
+ const sel=(v,t)=>v===t?' selected':'';
  const overlay=document.createElement('div');
  overlay.className='modal-overlay';
  overlay.id='modal-material-form';
  overlay.innerHTML=`<div class="modal-box">
     <h3>🪵 ${m?'Editar material':'Nuevo material'}</h3>
-    <div class="form-row"><label>Descripción</label><input type="text" id="mmf-desc" value="${(m?.descripcion||'').replace(/"/g,'&quot;')}"></div>
-    <div class="form-row"><label>Unidad</label><input type="text" id="mmf-unidad" value="${m?.unidad||''}" placeholder="Ej: m2, unidad, kg"></div>
-    <div class="form-row"><label>Costo unitario</label><input type="number" step="0.01" id="mmf-costo" value="${m?.costoUnitario||''}" oninput="mmfCalcConv()"></div>
-    <div class="form-row"><label>Costo con envío</label><input type="number" step="0.01" id="mmf-envio" value="${m?.costoConEnvio||''}" oninput="mmfCalcConv()"></div>
-    <div class="form-row"><label>Precio de venta</label><input type="number" step="0.01" id="mmf-venta" value="${m?.precioVenta||''}"></div>
-    <div class="form-row"><label>Stock actual</label><input type="number" step="0.01" id="mmf-stock" value="${m?.stock||''}" placeholder="Ej: 20"></div>
-    <div class="form-row"><label>Rendimiento (m² por litro)</label><input type="number" step="0.01" id="mmf-rend" value="${m?.rendimiento||''}" placeholder="Solo pinturas"></div>
-    <div class="form-row"><label>¿A qué corresponde el costo unitario?</label>
-     <select id="mmf-conv-tipo" onchange="mmfCambioConv()">
-      <option value="" ${(m?.porPlaca?'placa':m?.porEnvase?'envase':m?.porTablon?'tablon':'')===''?'selected':''}>Ya está en la unidad de uso (kg, ml, unidad, litro...)</option>
-      <option value="placa" ${(m?.porPlaca?'placa':m?.porEnvase?'envase':m?.porTablon?'tablon':'')==='placa'?'selected':''}>Superficie: precio de una placa/tablero entero</option>
-      <option value="envase" ${(m?.porPlaca?'placa':m?.porEnvase?'envase':m?.porTablon?'tablon':'')==='envase'?'selected':''}>Volumen: precio de un envase/balde (litros)</option>
-      <option value="tablon" ${(m?.porPlaca?'placa':m?.porEnvase?'envase':m?.porTablon?'tablon':'')==='tablon'?'selected':''}>Volumen: tablón de madera por pie (ej. cedro)</option>
+    <div class="form-row"><label>Descripción</label><input type="text" id="mmf-desc" value="${(m?.descripcion||'').replace(/"/g,'&quot;')}" placeholder="Ej: Placa de pino 18 mm, Tirante 2x6, Melamina blanca"></div>
+    <div class="form-row"><label>¿Cómo lo usás en los trabajos?</label>
+     <select id="mmf-tipo" onchange="mmfCambioTipo()">
+      <option value=""${sel(tipo,'')}>Elegí una opción…</option>
+      <option value="m2"${sel(tipo,'m2')}>Por m² (placas, tableros, melamina)</option>
+      <option value="ml"${sel(tipo,'ml')}>Por metro lineal (tirantes, puntales, varillas)</option>
+      <option value="unidad"${sel(tipo,'unidad')}>Por unidad (tornillos, bisagras, herrajes)</option>
+      <option value="litro"${sel(tipo,'litro')}>Por litro (pinturas, barnices en envase)</option>
+      <option value="tablon"${sel(tipo,'tablon')}>Por pie (tablón de madera, ej. cedro)</option>
+      <option value="otra"${sel(tipo,'otra')}>Otra unidad (kg, rollo…)</option>
      </select></div>
-    <div class="form-row" id="mmf-conv-placa" style="display:${m?.porPlaca?'':'none'}"><div class="form-grid">
-      <div><label>Largo (mm)</label><input type="number" step="1" id="mmf-largo" value="${m?.largoPlaca||''}" placeholder="Ej: 3000" oninput="mmfCalcConv()"></div>
-      <div><label>Ancho (mm)</label><input type="number" step="1" id="mmf-ancho" value="${m?.anchoPlaca||''}" placeholder="Ej: 1200" oninput="mmfCalcConv()"></div></div>
-      <div style="margin-top:8px"><label>Resultado en</label><select id="mmf-uni-placa" onchange="mmfCalcConv()"><option value="m2" ${m?.unidadPlaca!=='pie2'?'selected':''}>m²</option><option value="pie2" ${m?.unidadPlaca==='pie2'?'selected':''}>pie²</option></select></div></div>
-    <div class="form-row" id="mmf-conv-envase" style="display:${m?.porEnvase?'':'none'}"><label>Contenido del envase (litros)</label><input type="number" step="0.01" id="mmf-litros" value="${m?.litrosEnvase||''}" placeholder="Ej: 20" oninput="mmfCalcConv()"></div>
-    <div class="form-row" id="mmf-conv-tablon" style="display:${m?.porTablon?'':'none'}"><div class="form-grid">
-      <div><label>Ancho (pulgadas)</label><input type="number" step="0.01" id="mmf-tabl-ancho" value="${m?.anchoPulgTablon||''}" placeholder="Ej: 8" oninput="mmfCalcConv()"></div>
-      <div><label>Espesor (pulgadas)</label><input type="number" step="0.01" id="mmf-tabl-esp" value="${m?.espesorPulgTablon||''}" placeholder="Ej: 1" oninput="mmfCalcConv()"></div></div>
-      <div style="margin-top:8px"><label>Largo (metros)</label><input type="number" step="0.01" id="mmf-tabl-largo" value="${m?.largoMTablon||''}" placeholder="Ej: 3" oninput="mmfCalcConv()"></div>
-      <div style="font-size:10px;color:var(--gris);margin-top:4px">Pies = ancho" × espesor" × largo(m) × 0,2734 (pie tablar)</div></div>
-    <div class="form-row" id="mmf-conv-preview" style="display:${(m?.porPlaca||m?.porEnvase||m?.porTablon)?'':'none'}"><label>Precio de uso resultante</label><input type="text" readonly value="" id="mmf-uso-calc"></div>
-    <div class="form-row" id="mmf-uso-row" style="display:${(m?.porPlaca||m?.porEnvase||m?.porTablon)?'none':''}"><label>Precio de uso (por m², ml, unidad o litro)</label><input type="number" step="0.01" id="mmf-uso" value="${m?(Math.round(precioUsoMaterial(m)*100)/100||''):''}" placeholder="Lo que usan los productos"><div style="font-size:10px;color:var(--gris);margin-top:3px">Es el precio que usa la Lista de precios. Se ajusta solo cuando cambiás el costo unitario; corregilo acá si está mal.</div></div>
+    <div class="form-row" id="mmf-b-m2" style="display:${tipo==='m2'?'':'none'}"><label>Medidas de la placa entera</label><div class="form-grid">
+      <div><label>Largo (mm)</label><input type="number" step="1" id="mmf-largo" value="${m?.largoPlaca||''}" placeholder="Ej: 3000" oninput="mmfCalc()"></div>
+      <div><label>Ancho (mm)</label><input type="number" step="1" id="mmf-ancho" value="${m?.anchoPlaca||''}" placeholder="Ej: 1200" oninput="mmfCalc()"></div></div>
+      <div style="margin-top:8px"><label>Superficie en</label><select id="mmf-uni-placa" onchange="mmfCalc()"><option value="m2"${m?.unidadPlaca!=='pie2'?' selected':''}>m²</option><option value="pie2"${m?.unidadPlaca==='pie2'?' selected':''}>pie²</option></select></div></div>
+    <div class="form-row" id="mmf-b-ml" style="display:${tipo==='ml'?'':'none'}"><label>Largo de cada pieza que comprás (metros)</label><input type="number" step="0.01" id="mmf-largoml" value="${m?.largoMl||''}" placeholder="Ej: 4.20 (el largo bruto de un tirante)" oninput="mmfCalc()"><div style="font-size:10px;color:var(--gris);margin-top:3px">Si el costo que cargás ya es por metro, dejalo vacío.</div></div>
+    <div class="form-row" id="mmf-b-litro" style="display:${tipo==='litro'?'':'none'}"><label>Contenido del envase (litros)</label><input type="number" step="0.01" id="mmf-litros" value="${m?.litrosEnvase||''}" placeholder="Ej: 20" oninput="mmfCalc()"></div>
+    <div class="form-row" id="mmf-b-tablon" style="display:${tipo==='tablon'?'':'none'}"><div class="form-grid">
+      <div><label>Ancho (pulgadas)</label><input type="number" step="0.01" id="mmf-tabl-ancho" value="${m?.anchoPulgTablon||''}" placeholder="Ej: 8" oninput="mmfCalc()"></div>
+      <div><label>Espesor (pulgadas)</label><input type="number" step="0.01" id="mmf-tabl-esp" value="${m?.espesorPulgTablon||''}" placeholder="Ej: 1" oninput="mmfCalc()"></div></div>
+      <div style="margin-top:8px"><label>Largo (metros)</label><input type="number" step="0.01" id="mmf-tabl-largo" value="${m?.largoMTablon||''}" placeholder="Ej: 3" oninput="mmfCalc()"></div></div>
+    <div class="form-row" id="mmf-b-otra" style="display:${tipo==='otra'?'':'none'}"><label>Nombre de la unidad</label><input type="text" id="mmf-unidad-otra" value="${unidadOtra.replace(/"/g,'&quot;')}" placeholder="Ej: kg, rollo, caja" oninput="mmfCalc()"></div>
     <div class="form-row"><label>Proveedor</label><input type="text" id="mmf-prov" list="proveedores-datalist-form" value="${m?.proveedor||''}"></div>
     <datalist id="proveedores-datalist-form">${getProveedores().map(n=>`<option value="${(n||'').replace(/"/g,'&quot;')}">`).join('')}</datalist>
+    <div class="form-row"><label id="mmf-costo-lbl">Costo unitario ($)</label><input type="number" step="0.01" id="mmf-costo" value="${m?.costoUnitario||''}" data-orig="${m?.costoUnitario||''}" oninput="mmfCalc()" placeholder="Lo que te cobra el proveedor por cada unidad que comprás"></div>
+    <div class="form-row"><label>Flete (% sobre el costo)</label><input type="number" step="0.1" id="mmf-flete" value="${flete}" data-orig="${flete}" oninput="mmfCalc()" placeholder="Ej: 10"></div>
+    <div class="form-row"><label>Ganancia (% sobre el costo con envío)</label><input type="number" step="0.1" id="mmf-margen" value="${margen}" data-orig="${margen}" oninput="mmfCalc()" placeholder="Ej: 40"></div>
+    <div id="mmf-resumen" style="background:var(--verde-cl);border-radius:10px;padding:10px 12px;margin-bottom:14px"></div>
+    <div class="form-row" id="mmf-uso-row" style="display:${(tipo==='unidad'||tipo==='otra')?'':'none'}"><label>Precio de uso (por unidad), si es distinto del costo con envío</label><input type="number" step="0.01" id="mmf-uso" value="${m&&!(m.porPlaca||m.porEnvase||m.porTablon||m.porLineal)?(Math.round(precioUsoMaterial(m)*100)/100||''):''}" placeholder="Lo que usan los productos"><div style="font-size:10px;color:var(--gris);margin-top:3px">Solo si el material se usa en una unidad distinta de la que comprás. Si lo dejás igual, se usa el costo con envío.</div></div>
+    <div class="form-row"><label id="mmf-stock-lbl">Stock actual</label><input type="number" step="0.01" id="mmf-stock" value="${m?.stock||''}" placeholder="Ej: 20"></div>
+    <div class="form-row" id="mmf-rend-row" style="display:${tipo==='litro'?'':'none'}"><label>Rendimiento (m² por litro)</label><input type="number" step="0.01" id="mmf-rend" value="${m?.rendimiento||''}" placeholder="Solo pinturas"></div>
     <div class="btn-row" style="margin-top:16px">
       <button class="btn btn-secondary" onclick="document.getElementById('modal-material-form').remove()">Cancelar</button>
       <button class="btn btn-primary" onclick="guardarMaterialForm(${m?m.id:'null'})">Guardar</button>
     </div>
   </div>`;
  document.body.appendChild(overlay);
-}
-function mmfCambioConv(){
- const t=document.getElementById('mmf-conv-tipo')?.value||'';
- document.getElementById('mmf-conv-placa').style.display=t==='placa'?'':'none';
- document.getElementById('mmf-conv-envase').style.display=t==='envase'?'':'none';
- document.getElementById('mmf-conv-tablon').style.display=t==='tablon'?'':'none';
- document.getElementById('mmf-conv-preview').style.display=t?'':'none';
- document.getElementById('mmf-uso-row').style.display=t?'none':'';
- mmfCalcConv();
-}
-function mmfCalcConv(){
- const t=document.getElementById('mmf-conv-tipo')?.value||'';
- const calc=document.getElementById('mmf-uso-calc');
- if(!calc||!t)return;
- const costo=parseFloat(document.getElementById('mmf-envio')?.value)||parseFloat(document.getElementById('mmf-costo')?.value)||0;
- let cant=0,label='';
- if(t==='placa'){
-  const largo=parseFloat(document.getElementById('mmf-largo')?.value)||0,ancho=parseFloat(document.getElementById('mmf-ancho')?.value)||0;
-  const uni=document.getElementById('mmf-uni-placa')?.value||'m2';
-  const m2=largo>0&&ancho>0?(largo/1000)*(ancho/1000):0;
-  cant=uni==='pie2'?m2*10.7639:m2;label=uni==='pie2'?'pie²':'m²';
- } else if(t==='envase'){
-  cant=parseFloat(document.getElementById('mmf-litros')?.value)||0;label='litro';
- } else if(t==='tablon'){
-  const a=parseFloat(document.getElementById('mmf-tabl-ancho')?.value)||0,e=parseFloat(document.getElementById('mmf-tabl-esp')?.value)||0,l=parseFloat(document.getElementById('mmf-tabl-largo')?.value)||0;
-  cant=a>0&&e>0&&l>0?a*e*l*0.2734:0;label='pie';
- }
- calc.value=cant>0?(costo>0?fmt(costo/cant)+' por '+label+' (total: '+(Math.round(cant*1000)/1000)+' '+label+(cant!==1?'s':'')+')':'Falta el costo unitario'):'Completá los datos para calcular';
+ mmfCambioTipo();
 }
 function guardarMaterialForm(materialId){
  const descripcion=(document.getElementById('mmf-desc')?.value||'').trim();
  if(!descripcion){alert('La descripción es obligatoria.');return;}
- const unidad=document.getElementById('mmf-unidad')?.value||'';
- const costoUnitario=parseFloat(document.getElementById('mmf-costo')?.value)||0;
- const costoConEnvio=parseFloat(document.getElementById('mmf-envio')?.value)||0;
- const precioVenta=parseFloat(document.getElementById('mmf-venta')?.value)||0;
+ const tipo=document.getElementById('mmf-tipo')?.value||'';
+ if(!tipo){alert('Elegí cómo lo usás en los trabajos (m², metro lineal, unidad…).');return;}
+ const costoEl=document.getElementById('mmf-costo'),fleteEl=document.getElementById('mmf-flete'),margenEl=document.getElementById('mmf-margen');
+ const costoUnitario=mmfNum('mmf-costo');
+ const fletePct=fleteEl.value===''?0:mmfNum('mmf-flete'),margenPct=margenEl.value===''?'':mmfNum('mmf-margen');
  const stock=parseFloat(document.getElementById('mmf-stock')?.value)||0;
  const rendimiento=parseFloat(document.getElementById('mmf-rend')?.value)||0;
- const convTipo=document.getElementById('mmf-conv-tipo')?.value||'';
- const porPlaca=convTipo==='placa',porEnvase=convTipo==='envase',porTablon=convTipo==='tablon';
- const largoPlaca=parseFloat(document.getElementById('mmf-largo')?.value)||0,anchoPlaca=parseFloat(document.getElementById('mmf-ancho')?.value)||0;
- const unidadPlaca=document.getElementById('mmf-uni-placa')?.value||'m2';
- const litrosEnvase=parseFloat(document.getElementById('mmf-litros')?.value)||0;
- const anchoPulgTablon=parseFloat(document.getElementById('mmf-tabl-ancho')?.value)||0,espesorPulgTablon=parseFloat(document.getElementById('mmf-tabl-esp')?.value)||0,largoMTablon=parseFloat(document.getElementById('mmf-tabl-largo')?.value)||0;
- const usoTipeado=convTipo?0:(parseFloat(document.getElementById('mmf-uso')?.value)||0);
+ const largoPlaca=mmfNum('mmf-largo'),anchoPlaca=mmfNum('mmf-ancho'),unidadPlaca=document.getElementById('mmf-uni-placa')?.value||'m2';
+ const largoMl=mmfNum('mmf-largoml');
+ const litrosEnvase=mmfNum('mmf-litros');
+ const anchoPulgTablon=mmfNum('mmf-tabl-ancho'),espesorPulgTablon=mmfNum('mmf-tabl-esp'),largoMTablon=mmfNum('mmf-tabl-largo');
+ const usoTipeado=(tipo==='unidad'||tipo==='otra')?mmfNum('mmf-uso'):0;
  const provNombre=(document.getElementById('mmf-prov')?.value||'').trim();
  const lista=getMateriales();
- const _dup=matBuscarDuplicado(descripcion,provNombre,materialId||null);
+ const prev=materialId?lista.find(x=>x.id===materialId):null;
+ const tipoAntes=mmfTipoInicial(prev);
+ // la unidad con la que se muestra el stock y que usa el resto de la app
+ let unidad;
+ const mismoTipo=prev&&tipoAntes===tipo&&prev.unidad;
+ if(tipo==='m2')unidad=mismoTipo?prev.unidad:(unidadPlaca==='pie2'?'pie²':'m²');
+ else if(tipo==='ml')unidad=mismoTipo?prev.unidad:'ml';
+ else if(tipo==='unidad')unidad=mismoTipo?prev.unidad:'unidad';
+ else if(tipo==='litro')unidad=(prev&&tipoAntes==='litro'&&prev.unidad)?prev.unidad:'lt';
+ else if(tipo==='tablon')unidad=(prev&&tipoAntes==='tablon'&&prev.unidad)?prev.unidad:'pie';
+ else unidad=(document.getElementById('mmf-unidad-otra')?.value||'').trim()||'unidad';
+  const _dup=matBuscarDuplicado(descripcion,provNombre,materialId||null);
  if(_dup){
   if((_dup.costoUnitario||0)===costoUnitario){alert(`Ya existe "${_dup.descripcion}" con el proveedor ${_dup.proveedor||'(sin proveedor)'} y el mismo precio. No se puede duplicar. Buscalo en la lista y editalo.`);return;}
   alert(`Ya existe "${_dup.descripcion}" con el proveedor ${_dup.proveedor||'(sin proveedor)'} (precio cargado ${fmt(_dup.costoUnitario||0)}). No se duplica: editá ese material para actualizar el precio, o usá otro proveedor si es otra tienda.`);return;
  }
- if(materialId){
- const m=lista.find(x=>x.id===materialId);
- if(m){
- const usoAntes=precioUsoMaterial(m),factorAntes=m.factorUso>0?m.factorUso:factoresUsoPlanilla()[normalizarNombreMaterial(m.descripcion)];
- m.descripcion=descripcion;m.unidad=unidad;m.costoUnitario=costoUnitario;m.costoConEnvio=costoConEnvio;m.precioVenta=precioVenta;m.stock=stock;
- delete m.porPlaca;delete m.largoPlaca;delete m.anchoPlaca;delete m.unidadPlaca;delete m.porEnvase;delete m.litrosEnvase;delete m.porTablon;delete m.anchoPulgTablon;delete m.espesorPulgTablon;delete m.largoMTablon;
- if(porPlaca&&largoPlaca>0&&anchoPlaca>0){m.porPlaca=true;m.largoPlaca=largoPlaca;m.anchoPlaca=anchoPlaca;m.unidadPlaca=unidadPlaca;}
- else if(porEnvase&&litrosEnvase>0){m.porEnvase=true;m.litrosEnvase=litrosEnvase;}
- else if(porTablon&&anchoPulgTablon>0&&espesorPulgTablon>0&&largoMTablon>0){m.porTablon=true;m.anchoPulgTablon=anchoPulgTablon;m.espesorPulgTablon=espesorPulgTablon;m.largoMTablon=largoMTablon;}
- else if(usoTipeado>0&&costoUnitario>0&&Math.abs(usoTipeado-usoAntes)>0.5)m.factorUso=usoTipeado/costoUnitario;else if(factorAntes&&!(m.factorUso>0)&&!porPlaca&&!porEnvase&&!porTablon)m.factorUso=factorAntes;
- if(rendimiento>0)m.rendimiento=rendimiento;else delete m.rendimiento;
- m.proveedor=provNombre;m.proveedorId=provNombre?buscarOCrearProveedor(provNombre):null;m.updatedAt=Date.now();
+ const conv={};
+ if(tipo==='m2'&&largoPlaca>0&&anchoPlaca>0){conv.porPlaca=true;conv.largoPlaca=largoPlaca;conv.anchoPlaca=anchoPlaca;conv.unidadPlaca=unidadPlaca;}
+ else if(tipo==='ml'&&largoMl>0){conv.porLineal=true;conv.largoMl=largoMl;}
+ else if(tipo==='litro'&&litrosEnvase>0){conv.porEnvase=true;conv.litrosEnvase=litrosEnvase;}
+ else if(tipo==='tablon'&&anchoPulgTablon>0&&espesorPulgTablon>0&&largoMTablon>0){conv.porTablon=true;conv.anchoPulgTablon=anchoPulgTablon;conv.espesorPulgTablon=espesorPulgTablon;conv.largoMTablon=largoMTablon;}
+ // costo con envío = costo × (1 + flete%). Si el material es viejo y no se tocó ni el costo ni el flete, se respeta el monto guardado.
+ const sinCambioCosto=prev&&costoEl.value===costoEl.dataset.orig&&fleteEl.value===fleteEl.dataset.orig;
+ const costoConEnvio=sinCambioCosto&&prev.costoConEnvio>0?prev.costoConEnvio:(costoUnitario>0?Math.round(costoUnitario*(1+fletePct/100)*100)/100:(prev?prev.costoConEnvio||0:0));
+ const aplicarConv=o=>{['porPlaca','largoPlaca','anchoPlaca','unidadPlaca','porLineal','largoMl','porEnvase','litrosEnvase','porTablon','anchoPulgTablon','espesorPulgTablon','largoMTablon'].forEach(k=>delete o[k]);Object.assign(o,conv);};
+ let obj;
+ if(prev){
+  const usoAntes=precioUsoMaterial(prev),factorAntes=prev.factorUso>0?prev.factorUso:factoresUsoPlanilla()[normalizarNombreMaterial(prev.descripcion)];
+  obj=prev;
+  obj.descripcion=descripcion;obj.unidad=unidad;obj.costoUnitario=costoUnitario;obj.costoConEnvio=costoConEnvio;obj.stock=stock;
+  aplicarConv(obj);
+  if(!Object.keys(conv).length){
+   if(usoTipeado>0&&costoUnitario>0&&Math.abs(usoTipeado-usoAntes)>0.5)obj.factorUso=usoTipeado/costoUnitario;
+   else if(factorAntes&&!(obj.factorUso>0))obj.factorUso=factorAntes;
+  }else delete obj.factorUso;
+  if(rendimiento>0)obj.rendimiento=rendimiento;else delete obj.rendimiento;
+  obj.proveedor=provNombre;obj.proveedorId=provNombre?buscarOCrearProveedor(provNombre):null;obj.updatedAt=Date.now();
+ }else{
+  obj={id:DB.nuevoId(),descripcion,unidad,costoUnitario,costoConEnvio,precioVenta:0,precioPorM2:0,stock,...(rendimiento>0?{rendimiento}:{}),...conv,...(!Object.keys(conv).length&&usoTipeado>0&&costoUnitario>0?{factorUso:usoTipeado/costoUnitario}:{}),
+   proveedor:provNombre,proveedorId:provNombre?buscarOCrearProveedor(provNombre):null,activo:true,origen:'manual',createdAt:Date.now(),updatedAt:Date.now()};
+  lista.push(obj);
  }
- } else {
- lista.push({id:DB.nuevoId(),descripcion,unidad,costoUnitario,costoConEnvio,precioVenta,precioPorM2:0,stock,...(rendimiento>0?{rendimiento}:{}),...(porPlaca&&largoPlaca>0&&anchoPlaca>0?{porPlaca:true,largoPlaca,anchoPlaca,unidadPlaca}:porEnvase&&litrosEnvase>0?{porEnvase:true,litrosEnvase}:porTablon&&anchoPulgTablon>0&&espesorPulgTablon>0&&largoMTablon>0?{porTablon:true,anchoPulgTablon,espesorPulgTablon,largoMTablon}:(usoTipeado>0&&costoUnitario>0?{factorUso:usoTipeado/costoUnitario}:{})),
- proveedor:provNombre,proveedorId:provNombre?buscarOCrearProveedor(provNombre):null,activo:true,origen:'manual',createdAt:Date.now(),updatedAt:Date.now()});
+ obj.fletePct=fletePct;
+ if(margenPct===''){delete obj.margenPct;}
+ else{
+  obj.margenPct=margenPct;
+  const sinCambioMargen=prev&&margenEl.value===margenEl.dataset.orig&&sinCambioCosto&&prev.precioVenta>0;
+  if(!sinCambioMargen){const uso=precioUsoMaterial(obj);obj.precioVenta=uso>0?Math.round(uso*(1+margenPct/100)*100)/100:0;}
  }
  DB.set('materiales',lista);
  document.getElementById('modal-material-form').remove();
@@ -7939,10 +8003,182 @@ function renderEstadoNegocio(){
 let finTab='panel';
 let movMostrarCant=15;
 function setFinTab(tab){finTab=tab;renderFinanzas();}
+// ══ ASESOR DE INVERSIONES (Finanzas → Asesor) ══
+// Mira la caja, lo que te deben, lo que debés, el ritmo de los últimos meses y el ahorro en USD, y dice si una inversión
+// conviene ya, en cuotas, esperando, o con qué medidas se adelanta. Es una ESTIMACIÓN: usa promedios de los últimos 3 meses.
+// asesorSimular() es una función pura (recibe los datos y devuelve el resultado) para poder probarla sola.
+const ASESOR_MESES=24;
+function asesorYm(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');}
+function asesorFechaTxt(d){return d.toLocaleDateString('es-AR',{day:'numeric',month:'long',year:'numeric'});}
+function asesorSumarDias(n){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+n);return d;}
+function asesorDatos(prm){
+ prm=prm||{};
+ const cfg=getFinCfg(),opt=panelOpts();
+ const hoyMs=new Date().setHours(0,0,0,0);
+ const dias=f=>{if(!f)return null;const t=new Date(String(f).slice(0,10)+'T00:00:00').getTime();return isNaN(t)?null:Math.round((t-hoyMs)/86400000);};
+ const cub=n=>Math.max(0,Math.min(ASESOR_MESES-1,Math.floor(n/30)));
+ // historia: últimos 3 meses cerrados
+ const hist=[];
+ for(let i=1;i<=3;i++){
+  const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-i);
+  const r=panelCalcMes(asesorYm(d),opt);
+  if(r.ingresos>0||r.fijos+r.vars+r.sin>0)hist.push(r);
+ }
+ const prom=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:0;
+ const ingProm=prom(hist.map(h=>h.ingresos)),ingMin=hist.length?Math.min(...hist.map(h=>h.ingresos)):0;
+ const egrProm=prom(hist.map(h=>h.fijos+h.vars+h.sin)),egrMax=hist.length?Math.max(...hist.map(h=>h.fijos+h.vars+h.sin)):0;
+ const retProm=prom(hist.map(h=>h.ret)),fijosProm=prom(hist.map(h=>h.fijos));
+ // por cobrar
+ const cobros=[];
+ DB.get('ordenes').filter(ot=>ot.estado!=='Cancelado').forEach(ot=>{
+  const costo=parseFloat(ot.costo)||0,senia=parseFloat(ot.senia)||0,ext=(ot.pagosOT||[]).reduce((a,p)=>a+(parseFloat(p.monto)||0),0),saldo=Math.max(0,costo-senia-ext);
+  if(saldo<=0)return;
+  const d=dias(ot.entrega||ot.fecha);
+  cobros.push({tipo:'OT',codigo:'OT-'+String(ot.num).padStart(3,'0'),cliente:((ot.apellido||'')+' '+(ot.nombre||'')).trim(),monto:saldo,dia:d==null||d<0?30:d,atraso:d!=null&&d<0?-d:0});
+ });
+ DB.get('cuentas').forEach(cc=>{
+  const tc=(cc.compras||[]).reduce((a,c)=>a+((parseFloat(c.cant)||0)*(parseFloat(c.precio)||0)),0),tp=(cc.pagos||[]).reduce((a,p)=>a+(parseFloat(p.monto)||0),0),saldo=Math.max(0,tc-tp);
+  if(saldo<=0)return;
+  const d=dias(cc.fecha);
+  cobros.push({tipo:'CC',codigo:'CC-'+String(cc.num).padStart(3,'0'),cliente:((cc.apellido||'')+' '+(cc.nombre||'')).trim(),monto:saldo,dia:30,atraso:d!=null&&d<0?-d:0});
+ });
+ // por pagar
+ const pagos=[],movIds=new Set(getMovimientos().map(m=>m.id));
+ getPagosFijos().filter(p=>p.estado!=='Pagado').forEach(p=>{
+  if(p.cuotasTotales>0){tarjetaCuotasPend(p).forEach(c=>{const d=dias(c.fecha);pagos.push({concepto:(p.concepto||'Tarjeta')+' · cuota '+c.k+'/'+p.cuotasTotales,categoria:'tarjetas',monto:c.monto,dia:d==null||d<0?0:d,fin:true,posponible:false});});return;}
+  const m=saldoPagoFijo(p,movIds);if(m<=0)return;
+  const d=dias(p.vencimiento);
+  pagos.push({concepto:p.concepto||'Pago',categoria:p.categoria||'otros',monto:m,dia:d==null||d<0?0:d,fin:p.categoria==='prestamos',posponible:['proveedores','otros'].includes(p.categoria)});
+ });
+ const opDat=new Array(ASESOR_MESES).fill(0),finDat=new Array(ASESOR_MESES).fill(0);
+ pagos.forEach(p=>{if(p.fin)finDat[cub(p.dia)]+=p.monto;else opDat[cub(p.dia)]+=p.monto;});
+ const cot=cfg.usdCotizacionActual||0,usdSaldo=Math.max(0,saldoUsd());
+ return{caja0:(cfg.saldoBanco||0)+(cfg.saldoEfectivo||0),hist:hist.length,ingProm,ingMin,egrProm,egrMax,retProm,fijosProm,cobros,pagos,opDat,finDat,usd:usdSaldo,cot,usdPesos:usdSaldo*cot};
+}
+// D = datos de asesorDatos; I = {monto, cuotas:{n,valor}|null, ret, retMeses, colchon, ritmo:'prudente'|'normal', usd:boolean}
+function asesorSimular(D,I){
+ const prud=I.ritmo!=='normal';
+ const ingRef=prud?D.ingMin:D.ingProm,egrRef=prud?Math.max(D.egrMax,D.egrProm):D.egrProm;
+ const colchon=I.colchon>=0?I.colchon:(D.fijosProm>0?D.fijosProm:egrRef*0.5);
+ function serie(mov){let bal=D.caja0;const out=[];for(let m=0;m<ASESOR_MESES;m++){const egr=Math.max(egrRef,D.opDat[m])+D.finDat[m]+D.retProm;bal+=ingRef-egr+(mov[m]||0);out.push({m,ing:ingRef,egr,bal,mov:mov[m]||0});}return out;}
+ function movs(pagoFn,k0){const mv=new Array(ASESOR_MESES).fill(0);pagoFn(mv);if(I.ret>0)for(let m=k0+Math.max(0,I.retMeses||0);m<ASESOR_MESES;m++)mv[m]+=I.ret;return mv;}
+ function evaluar(mv,desde,inmediato){const s=serie(mv);let min=Infinity,mes=0;for(let m=Math.max(0,desde);m<ASESOR_MESES;m++)if(s[m].bal<min){min=s[m].bal;mes=m;}
+  const falt=Math.max(0,colchon-min),ok=min>=colchon&&inmediato>=0;return{serie:s,min,mes,falt,ok,inmediato};}
+ const base=serie(new Array(ASESOR_MESES).fill(0));
+ const cajaAntes=k=>k===0?D.caja0:base[k-1].bal;
+ const contado=evaluar(movs(mv=>{mv[0]-=I.monto;},0),0,D.caja0-I.monto);
+ let cuotas=null;
+ if(I.cuotas&&I.cuotas.n>0&&I.cuotas.valor>0){
+  const n=I.cuotas.n,v=I.cuotas.valor;
+  cuotas=evaluar(movs(mv=>{for(let k=1;k<=n&&k<ASESOR_MESES;k++)mv[k]-=v;},0),0,0);
+  cuotas.n=n;cuotas.valor=v;cuotas.total=n*v;cuotas.costoFin=n*v-I.monto;
+ }
+ let espera=null;
+ for(let k=1;k<ASESOR_MESES;k++){const e=evaluar(movs(mv=>{mv[k]-=I.monto;},k),k,cajaAntes(k)-I.monto);if(e.ok){espera={k,fecha:asesorSumarDias(30*k),res:e};break;}}
+ // palancas
+ const cobrables=D.cobros.slice().sort((a,b)=>b.monto-a.monto);
+ const sumaCobros=cobrables.reduce((s,c)=>s+c.monto,0);
+ const posp=D.pagos.filter(p=>p.posponible&&p.dia<=60).sort((a,b)=>b.monto-a.monto),sumaPosp=posp.reduce((s,p)=>s+p.monto,0);
+ const usdOk=I.usd&&D.usdPesos>0?D.usdPesos:0;
+ const necesito=Math.max(contado.falt,I.monto-D.caja0,0);
+ const pl=[];let acum=0;
+ if(necesito>0){
+  if(sumaCobros>0){const t=Math.min(sumaCobros,necesito-acum);acum+=t;pl.push({k:'cobrar',monto:sumaCobros,usa:t});}
+  if(sumaPosp>0&&acum<necesito){const t=Math.min(sumaPosp,necesito-acum);acum+=t;pl.push({k:'posponer',monto:sumaPosp,usa:t});}
+  if(usdOk>0&&acum<necesito){const t=Math.min(usdOk,necesito-acum);acum+=t;pl.push({k:'usd',monto:usdOk,usa:t});}
+ }
+ const cubreConPalancas=necesito>0&&acum>=necesito-0.5;
+ let v;
+ if(contado.ok)v={nivel:'verde',cod:'ya',titulo:'Podés hacerla ya, de contado',txt:'Después de pagarla, la caja no baja de '+fmt(contado.min)+' en los próximos 24 meses y se mantiene por encima del colchón de '+fmt(colchon)+'.'};
+ else if(cuotas&&cuotas.ok)v={nivel:'amarillo',cod:'cuotas',titulo:'Conviene hacerla en cuotas ('+cuotas.n+' de '+fmt(cuotas.valor)+')',txt:'De contado la caja bajaría hasta '+fmt(contado.min)+' (colchón: '+fmt(colchon)+'). En cuotas queda por encima del colchón.'};
+ else if(cubreConPalancas)v={nivel:'amarillo',cod:'palancas',titulo:'Podés hacerla ya si adelantás caja',txt:'De contado te faltarían '+fmt(necesito)+'. Con las medidas de abajo se cubre.'};
+ else if(espera)v={nivel:'amarillo',cod:'esperar',titulo:'Conviene esperar hasta '+asesorFechaTxt(espera.fecha),txt:'Recién desde esa fecha la caja aguanta la inversión de contado manteniendo el colchón.'};
+ else v={nivel:'rojo',cod:'no',titulo:'No conviene por ahora',txt:'Con el ritmo de los últimos meses la caja no sostiene esta inversión en los próximos 24 meses. Hace falta vender más, gastar menos o buscar otra forma de pagarla.'};
+ const payback=I.ret>0?I.monto/I.ret:null;
+ return{colchon,ingRef,egrRef,base,contado,cuotas,espera,cobrables,sumaCobros,posp,sumaPosp,usdOk,necesito,plan:pl,cubreConPalancas,veredicto:v,payback};
+}
+function asesorLeerForm(){
+ const v=id=>{const e=document.getElementById(id);return e?e.value:'';};
+ const n=id=>parseFloat(String(v(id)).replace(',','.'))||0;
+ const forma=v('as-forma');
+ return{concepto:v('as-concepto'),monto:n('as-monto'),forma,ncuotas:n('as-ncuotas'),vcuota:n('as-vcuota'),ret:n('as-ret'),retMeses:n('as-retmeses'),colchon:v('as-colchon')===''?-1:n('as-colchon'),ritmo:v('as-ritmo')||'prudente',usd:document.getElementById('as-usd')?.checked||false};
+}
+function asesorInput(f){return{monto:f.monto,cuotas:f.forma==='cuotas'&&f.ncuotas>0&&f.vcuota>0?{n:Math.round(f.ncuotas),valor:f.vcuota}:null,ret:f.ret,retMeses:f.retMeses,colchon:f.colchon,ritmo:f.ritmo,usd:f.usd};}
+function asesorAnalizar(){
+ const f=asesorLeerForm();
+ const c=getFinCfg();c.asesor=f;setFinCfg(c);
+ const out=document.getElementById('as-res');if(!out)return;
+ if(!(f.monto>0)){out.innerHTML='<div class="item-card" style="border-left-color:var(--amarillo)"><b>Cargá el monto de la inversión</b> (de contado) para analizarla.</div>';return;}
+ const D=asesorDatos(),R=asesorSimular(D,asesorInput(f));
+ out.innerHTML=asesorResultadoHtml(D,R,f);
+}
+function asesorResultadoHtml(D,R,f){
+ const col={verde:['var(--verde-cl)','var(--verde)','🟢'],amarillo:['var(--amarillo-cl)','var(--amarillo)','🟡'],rojo:['var(--rojo-cl)','var(--rojo)','🔴']}[R.veredicto.nivel];
+ const fil=(a,b,st)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #0001;font-size:13px;${st||''}"><span>${a}</span><b style="text-align:right">${b}</b></div>`;
+ const estado=ok=>ok?'<span style="color:var(--verde)">✔ aguanta</span>':'<span style="color:var(--rojo)">✖ no aguanta</span>';
+ let h='';
+ if(D.hist===0)h+=`<div class="item-card" style="border-left-color:var(--amarillo);margin-bottom:10px">⚠️ No hay ventas ni gastos cargados en los últimos 3 meses: el análisis no tiene de dónde estimar el ritmo del negocio y puede ser poco confiable.</div>`;
+ else if(D.hist<3)h+=`<div class="item-card" style="border-left-color:var(--amarillo);margin-bottom:10px">⚠️ Solo hay ${D.hist} mes(es) con datos: el promedio es menos confiable.</div>`;
+ if(D.caja0<=0)h+=`<div class="item-card" style="border-left-color:var(--amarillo);margin-bottom:10px">⚠️ El saldo de banco y efectivo está en cero (Finanzas → Panel). Cargalo para que el análisis parta de la caja real.</div>`;
+ h+=`<div style="background:${col[0]};border-radius:14px;padding:16px;margin-bottom:12px;color:${col[1]}"><div style="font-family:'Playfair Display',serif;font-size:19px;font-weight:700">${col[2]} ${R.veredicto.titulo}</div><div style="font-size:13px;margin-top:6px;line-height:1.45">${R.veredicto.txt}</div>${R.payback?`<div style="font-size:12px;margin-top:8px">Con el rendimiento que cargaste (${fmt(f.ret)}/mes) se paga sola en ${R.payback.toFixed(1)} meses.</div>`:''}</div>`;
+ // opciones
+ h+=`<div class="item-card" style="margin-bottom:12px"><div style="font-weight:700;margin-bottom:6px">Cómo queda la caja según cómo la pagues</div>`;
+ h+=fil('De contado ahora ('+fmt(f.monto)+')',estado(R.contado.ok))+fil('&nbsp;&nbsp;Caja más baja que alcanzaría',fmt(R.contado.min)+' (mes '+(R.contado.mes+1)+')','font-weight:400');
+ if(R.cuotas)h+=fil(R.cuotas.n+' cuotas de '+fmt(R.cuotas.valor)+' (total '+fmt(R.cuotas.total)+')',estado(R.cuotas.ok))+fil('&nbsp;&nbsp;Caja más baja que alcanzaría',fmt(R.cuotas.min)+' (mes '+(R.cuotas.mes+1)+')')+fil('&nbsp;&nbsp;Costo de financiar',(R.cuotas.costoFin>0?fmt(R.cuotas.costoFin)+' más que el contado':R.cuotas.costoFin<0?fmt(-R.cuotas.costoFin)+' menos que el contado':'igual al contado'));
+ h+=fil('Esperar y pagar de contado',R.espera?'desde el '+asesorFechaTxt(R.espera.fecha):'<span style="color:var(--rojo)">no se llega en 24 meses</span>');
+ h+=fil('Colchón mínimo que se cuida',fmt(R.colchon),'font-weight:400')+`</div>`;
+ // palancas
+ if(R.necesito>0){
+  h+=`<div class="item-card" style="margin-bottom:12px"><div style="font-weight:700">Qué hacer para hacerla ya</div><div style="font-size:12px;color:var(--gris);margin:4px 0 8px">Para pagar de contado hoy y no pasar del colchón faltan <b>${fmt(R.necesito)}</b>.</div>`;
+  const nombre={cobrar:'1) Cobrar antes lo pendiente',posponer:'2) Posponer compras o pagos',usd:'3) Usar el ahorro en USD'};
+  R.plan.forEach(p=>{h+=`<div style="padding:6px 0;border-bottom:1px solid #0001;font-size:13px"><b>${nombre[p.k]}</b> · hasta ${fmt(p.monto)}<span style="color:var(--gris)"> (usarías ${fmt(p.usa)})</span>`;
+   if(p.k==='cobrar')h+='<div style="font-size:12px;color:var(--gris);margin-top:3px">'+R.cobrables.slice(0,6).map(c=>`${gastoEsc(c.cliente||c.codigo)} (${c.codigo}) ${fmt(c.monto)}${c.atraso>0?' · '+c.atraso+' días de atraso':''}`).join('<br>')+(R.cobrables.length>6?`<br>y ${R.cobrables.length-6} más`:'')+'</div>';
+   if(p.k==='posponer')h+='<div style="font-size:12px;color:var(--gris);margin-top:3px">'+R.posp.slice(0,6).map(x=>`${gastoEsc(x.concepto)} ${fmt(x.monto)} · vence en ${x.dia} días`).join('<br>')+'<br>Solo se listan proveedores y otros pagos; sueldos, impuestos, alquiler y cuotas no se sugieren.</div>';
+   if(p.k==='usd')h+=`<div style="font-size:12px;color:var(--gris);margin-top:3px">USD ${D.usd.toLocaleString('es-AR',{maximumFractionDigits:2})} a la cotización cargada de ${fmt(D.cot)}. Es tu reserva: usala al final.</div>`;
+   h+='</div>';});
+  if(!f.usd&&D.usdPesos>0)h+=`<div style="font-size:12px;color:var(--gris);padding-top:8px">Tenés ahorro en USD por unos ${fmt(D.usdPesos)}. No se contó porque no lo marcaste; tildalo arriba si querés incluirlo.</div>`;
+  if(!R.cubreConPalancas)h+=`<div style="font-size:12px;color:var(--rojo);padding-top:8px"><b>Ni con todas las medidas se llega:</b> faltarían ${fmt(R.necesito-R.plan.reduce((s,p)=>s+p.usa,0))}.</div>`;
+  h+='</div>';
+ }
+ // proyección
+ const filas=[0,1,2,3,4,5,6,7,8,9,10,11].map(m=>{const b=R.base[m],c=R.contado.serie[m],q=R.cuotas?R.cuotas.serie[m]:null;const d=asesorSumarDias(30*m);
+  const cl=x=>`<td style="text-align:right;padding:4px 6px;white-space:nowrap;${x<R.colchon?(x<0?'color:var(--rojo);font-weight:700':'color:var(--amarillo);font-weight:600'):''}">${fmt(x)}</td>`;
+  return `<tr style="border-bottom:1px solid #0001"><td style="padding:4px 6px;white-space:nowrap">${d.toLocaleDateString('es-AR',{month:'short',year:'2-digit'})}</td><td style="text-align:right;padding:4px 6px;white-space:nowrap">${fmt(b.ing-b.egr)}</td>${cl(b.bal)}${cl(c.bal)}${q?cl(q.bal):''}</tr>`;}).join('');
+ h+=`<div class="item-card" style="margin-bottom:12px;overflow-x:auto"><div style="font-weight:700;margin-bottom:6px">Proyección de caja, mes a mes</div><table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="text-align:right;color:var(--gris)"><th style="text-align:left;padding:4px 6px">Mes</th><th style="padding:4px 6px">Resultado del mes</th><th style="padding:4px 6px">Caja sin invertir</th><th style="padding:4px 6px">Caja con contado</th>${R.cuotas?'<th style="padding:4px 6px">Caja con cuotas</th>':''}</tr>${filas}</table><div style="font-size:11px;color:var(--gris);margin-top:6px">En naranja: debajo del colchón. En rojo: caja negativa.</div></div>`;
+ // supuestos
+ h+=`<div class="item-card" style="margin-bottom:12px;border-left-color:var(--gris)"><div style="font-weight:700;margin-bottom:6px">En qué se basa (para que lo puedas revisar)</div><ul style="font-size:12px;color:var(--gris);padding-left:18px;line-height:1.6;margin:0">
+ <li>Caja de partida: banco + efectivo = ${fmt(D.caja0)} (sin contar el ahorro en USD).</li>
+ <li>Ritmo ${f.ritmo==='normal'?'normal (promedio de los últimos '+D.hist+' meses cerrados)':'prudente (el peor mes de los últimos '+D.hist+')'}: entran ${fmt(R.ingRef)} por mes y salen ${fmt(R.egrRef)} de gastos${D.retProm>0?' más ~'+fmt(D.retProm)+' de retiros':''}.</li>
+ <li>Los pagos ya cargados en Por Pagar (${fmt(D.pagos.reduce((s,p)=>s+p.monto,0))}) se respetan en su fecha; las cuotas de tarjeta y préstamos se suman aparte.</li>
+ <li>Por cobrar: ${fmt(R.sumaCobros)} en ${R.cobrables.length} saldos. No se suman encima del ritmo de ventas (ya está incluido en él); solo sirven para la medida "cobrar antes".</li>
+ <li>Las ventas futuras que no están cargadas no se cuentan: si tenés presupuestos por aprobar, el panorama real puede ser mejor.</li>
+ <li>Es una estimación para decidir, no una garantía.</li></ul></div>`;
+ return h;
+}
+function renderFinAsesor(){
+ const cfg=getFinCfg(),a=cfg.asesor||{forma:'contado',ritmo:'prudente'};
+ const inp=(id,lbl,val,ph,extra)=>`<div class="form-row"><label>${lbl}</label><input type="number" inputmode="decimal" step="any" id="${id}" value="${val||val===0?val:''}" placeholder="${ph||''}" ${extra||''}></div>`;
+ const cotTxt=cfg.usdCotizacionActual>0?'':' (cargá la cotización en Ahorro USD)';
+ const html=`<div class="item-card" style="border-left-color:var(--azul);margin-bottom:12px"><div style="font-weight:700;margin-bottom:4px">🧭 Asesor de inversiones</div>
+ <div style="font-size:12px;color:var(--gris);margin-bottom:10px">Cargá lo que querés comprar. Mira tu caja, lo que te deben, lo que debés y cómo vinieron los últimos meses, y te dice si conviene hacerla ya, en cuotas o esperar, y qué medidas ayudan.</div>
+ <div class="form-row"><label>¿Qué querés comprar? (opcional)</label><input type="text" id="as-concepto" value="${gastoEsc(a.concepto||'')}" placeholder="Ej: Seccionadora, camioneta, ampliar el taller"></div>
+ ${inp('as-monto','Precio de contado ($)',a.monto,'Ej: 4500000')}
+ <div class="form-row"><label>Cómo te la ofrecen</label><select id="as-forma" onchange="document.getElementById('as-cuotas-box').style.display=this.value==='cuotas'?'block':'none'"><option value="contado"${a.forma!=='cuotas'?' selected':''}>Solo de contado</option><option value="cuotas"${a.forma==='cuotas'?' selected':''}>También en cuotas</option></select></div>
+ <div id="as-cuotas-box" style="display:${a.forma==='cuotas'?'block':'none'}">${inp('as-ncuotas','Cantidad de cuotas',a.ncuotas,'Ej: 12')}${inp('as-vcuota','Valor de cada cuota ($)',a.vcuota,'Ej: 520000')}</div>
+ ${inp('as-ret','Lo que te va a generar por mes ($, opcional)',a.ret,'Ej: 300000 — dejalo vacío si no sabés')}
+ ${inp('as-retmeses','Meses hasta que empiece a rendir',a.retMeses,'Ej: 1')}
+ ${inp('as-colchon','Colchón mínimo de caja ($, opcional)',a.colchon>=0?a.colchon:'','Vacío = un mes de gastos fijos')}
+ <div class="form-row"><label>Ritmo de ventas a considerar</label><select id="as-ritmo"><option value="prudente"${a.ritmo!=='normal'?' selected':''}>Prudente (el peor de los últimos 3 meses)</option><option value="normal"${a.ritmo==='normal'?' selected':''}>Normal (el promedio)</option></select></div>
+ <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:12px"><input type="checkbox" id="as-usd"${a.usd?' checked':''}> Poder usar el ahorro en USD como último recurso${cotTxt}</label>
+ <button class="btn btn-primary" style="width:100%" onclick="asesorAnalizar()">Analizar</button></div><div id="as-res"></div>`;
+ setTimeout(()=>{if(a.monto>0)asesorAnalizar();},0);
+ return html;
+}
+
 function renderFinanzas(){
  const cont=document.getElementById('finanzas-content');
  if(!cont)return;
- const tabs=[{k:'panel',l:'Panel'},{k:'cobrar',l:'Por Cobrar'},{k:'pagar',l:'Por Pagar'},{k:'movs',l:'Movimientos'},{k:'renta',l:'Rentabilidad'},{k:'equilibrio',l:'Equilibrio'},{k:'usd',l:'Ahorro USD'},{k:'sueldo',l:'Mi sueldo'}];
+ const tabs=[{k:'panel',l:'Panel'},{k:'cobrar',l:'Por Cobrar'},{k:'pagar',l:'Por Pagar'},{k:'movs',l:'Movimientos'},{k:'renta',l:'Rentabilidad'},{k:'equilibrio',l:'Equilibrio'},{k:'usd',l:'Ahorro USD'},{k:'asesor',l:'Asesor'},{k:'sueldo',l:'Mi sueldo'}];
  let html=`<div style="display:flex;gap:6px;margin-bottom:14px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none">
  ${tabs.map(t=>`<button onclick="setFinTab('${t.k}')" style="padding:8px 14px;border-radius:20px;border:none;font-family:'DM Sans',sans-serif;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;background:${finTab===t.k?'var(--marron)':'var(--blanco)'};color:${finTab===t.k?'#fff':'var(--gris)'};box-shadow:var(--sombra)">${t.l}</button>`).join('')}
  </div>`;
@@ -7953,6 +8189,7 @@ function renderFinanzas(){
  else if(finTab==='renta')html+=renderFinRenta();
  else if(finTab==='equilibrio')html+=renderFinEquilibrio();
  else if(finTab==='usd')html+=renderFinUsd();
+ else if(finTab==='asesor')html+=renderFinAsesor();
  else if(finTab==='sueldo')html+=renderFinSueldo();
  cont.innerHTML=html;
 }
