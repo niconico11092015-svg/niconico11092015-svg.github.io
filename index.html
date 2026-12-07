@@ -1034,7 +1034,7 @@ function abrirModalGasto(id){
   overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
   return;
  }
- const f=g||{fecha:hoy(),proveedor:'',categoria:'',cif:'',desc:'',cant:1,precio:'',estado:'pagado',medio:'efectivo',obs:'',sinCaja:false,materialId:null,aplicarStock:true};
+ const f=g||{fecha:hoy(),proveedor:'',categoria:'',cif:'',desc:'',cant:1,precio:'',estado:'pagado',medio:'efectivo',obs:'',sinCaja:false,materialId:null,aplicarStock:true,cuotas:1};
  const cuenta={};
  getGastos().forEach(x=>{const n=(x.proveedor||'').trim();if(!n)return;const k=n.toLowerCase();cuenta[k]=cuenta[k]||{n,c:0};cuenta[k].c++;});
  _gastoChips=Object.values(cuenta).sort((a,b)=>b.c-a.c).slice(0,8).map(x=>x.n);
@@ -1044,7 +1044,7 @@ function abrirModalGasto(id){
  overlay.className='modal-overlay';overlay.id='modal-gasto';
  overlay.innerHTML=`<div class="modal-box">
   <h3>${g?'✏️ Editar gasto':'🧾 Nuevo gasto / compra'}</h3>
-  <div class="form-row"><label>Fecha</label><input type="date" id="mg-fecha" value="${gastoEsc(f.fecha)}"></div>
+  <div class="form-row"><label>Fecha</label><input type="date" id="mg-fecha" value="${gastoEsc(f.fecha)}" onchange="gastoPreviewTarjeta()"></div>
   <div class="form-row"><label>Proveedor</label><input type="text" id="mg-prov" value="${gastoEsc(f.proveedor)}" placeholder="Ej: Casa Ruiz" autocomplete="off">
    ${_gastoChips.length?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${_gastoChips.map((n,i)=>`<button type="button" class="presup-tab" style="padding:5px 10px;font-size:11px" onclick="gastoElegirProv(${i})">${gastoEsc(n)}</button>`).join('')}</div>`:''}</div>
   <div class="form-row"><label>Categoría</label><select id="mg-cat" onchange="gastoCambioCat()"><option value="">— Elegí —</option>${Object.entries(GASTO_CATEGORIAS).map(([k,c])=>`<option value="${k}"${k===f.categoria?' selected':''}>${c.emoji} ${c.label}</option>`).join('')}</select></div>
@@ -1059,7 +1059,10 @@ function abrirModalGasto(id){
   <div class="form-row readonly"><label>Total</label><input type="text" id="mg-total" readonly value=""></div>
   <div class="form-row" id="mg-material-info" style="display:none"></div>
   <div class="form-row"><label>Estado</label><select id="mg-estado" onchange="gastoToggleEstado()"><option value="pagado"${f.estado!=='a_pagar'?' selected':''}>✅ Pagado</option><option value="a_pagar"${f.estado==='a_pagar'?' selected':''}>⏳ A pagar (queda debiendo)</option></select></div>
-  <div class="form-row" id="mg-medio-row"><label>Medio de pago</label><select id="mg-medio">${medios.map(([k,l])=>`<option value="${k}"${k===f.medio?' selected':''}>${l}</option>`).join('')}</select></div>
+  <div class="form-row" id="mg-medio-row"><label>Medio de pago</label><select id="mg-medio" onchange="gastoToggleEstado()">${medios.map(([k,l])=>`<option value="${k}"${k===f.medio?' selected':''}>${k==='tarjeta'?'💳 Tarjeta de crédito (en cuotas)':l}</option>`).join('')}</select></div>
+  <div class="form-row" id="mg-cuotas-row" style="display:none"><div class="form-grid"><div><label>Cantidad de cuotas</label><input type="number" id="mg-cuotas" min="1" step="1" value="${f.cuotas||1}" oninput="gastoPreviewTarjeta()"></div><div><label>Tipo de compra</label><select id="mg-tipocompra">${Object.entries(TIPOS_COMPRA_TARJETA).map(([k,t])=>`<option value="${k}"${(f.tipoCompra||'insumo')===k?' selected':''}>${t.emoji} ${t.label}</option>`).join('')}</select></div></div>
+   <div class="form-row" style="margin-top:8px"><label>Cierre de la tarjeta</label><select id="mg-cierre" onchange="gastoPreviewTarjeta()"><option value="auto"${(f.cierre||'auto')==='auto'?' selected':''}>Automático (según el día de cierre)</option><option value="este"${f.cierre==='este'?' selected':''}>Entra en el resumen de este mes</option><option value="proximo"${f.cierre==='proximo'?' selected':''}>Entra en el próximo resumen</option></select><div id="mg-cierre-txt" style="font-size:11px;color:var(--gris);margin-top:4px"></div></div>
+   <div style="font-size:11px;color:var(--verde);margin-top:6px">Se agrega solo en Finanzas → Por pagar → Tarjeta de crédito. La plata sale de la caja cuando pagues cada cuota, no hoy. No hace falta cargarla de nuevo allá.</div></div>
   <div class="form-row"><label>Observaciones</label><input type="text" id="mg-obs" value="${gastoEsc(f.obs)}" placeholder="Opcional"></div>
   <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--gris);margin-top:4px"><input type="checkbox" id="mg-sincaja"${f.sinCaja?' checked':''} style="width:auto"> No descontar de la caja (solo dejarlo registrado)</label>
   <div class="btn-row" style="margin-top:16px">
@@ -1118,9 +1121,47 @@ function gastoCalcTotal(){
   }
  }
 }
+function gastoPreviewTarjeta(){
+ const e=document.getElementById('mg-cierre-txt');if(!e)return;
+ e.textContent=tarjetaPrimeraCuotaTxt(document.getElementById('mg-fecha')?.value,document.getElementById('mg-cierre')?.value,parseInt(document.getElementById('mg-cuotas')?.value)||1);
+}
 function gastoToggleEstado(){
+ gastoPreviewTarjeta();
  const fila=document.getElementById('mg-medio-row');
- if(fila)fila.style.display=(document.getElementById('mg-estado')?.value==='a_pagar')?'none':'';
+ const aPagar=document.getElementById('mg-estado')?.value==='a_pagar';
+ if(fila)fila.style.display=aPagar?'none':'';
+ const cu=document.getElementById('mg-cuotas-row');
+ if(cu)cu.style.display=(!aPagar&&document.getElementById('mg-medio')?.value==='tarjeta')?'':'none';
+}
+// Una compra con tarjeta de crédito no saca plata de la caja hoy: queda como deuda en Por pagar → Tarjeta de crédito
+// (con sus cuotas) y se vincula al gasto, así no se carga dos veces. Devuelve el id del pago creado/vinculado.
+function gastoSincronizarTarjeta(g,prev,cuotas,tipoCompra,cierre){
+ const lista=getPagosFijos();
+ const concepto=[g.proveedor,g.desc].filter(Boolean).join(' — ')||'Compra con tarjeta';
+ let pf=g.pagoFijoId?lista.find(x=>x.id===g.pagoFijoId):null;
+ let aviso='';
+ if(pf){
+  if((pf.pagos||[]).length>0){
+   if(pf.monto!==g.total||pf.cuotasTotales!==cuotas)aviso='Ya se pagaron cuotas de esta compra: el monto y las cuotas de Por pagar no se cambiaron. Si hace falta, corregilos desde Finanzas → Por pagar.';
+   pf.concepto=concepto;
+  }else{pf.concepto=concepto;pf.monto=g.total;pf.cuotasTotales=cuotas;pf.vencimiento=g.fecha;pf.tipoCompra=tipoCompra;pf.cierre=cierre;}
+ }else{
+  // ¿ya la cargaste a mano en Por pagar? (misma categoría, mismo monto, mismo mes de compra) → se vincula en vez de duplicar
+  const mes=g.fecha.slice(0,7),ligados=new Set(getGastos().map(x=>x.pagoFijoId).filter(Boolean));
+  pf=lista.find(x=>x.categoria==='tarjetas'&&!x.origenGastoId&&!ligados.has(x.id)&&Math.round(x.monto)===Math.round(g.total)&&(x.vencimiento||'').slice(0,7)===mes);
+  if(pf){aviso='Esta compra ya estaba cargada en Por pagar (tarjeta): se vinculó con ese pago para no duplicarla.';pf.origenGastoId=g.id;}
+  else{pf={id:Date.now(),categoria:'tarjetas',concepto,monto:g.total,vencimiento:g.fecha,prioridad:'Normal',estado:'Pendiente',pagos:[],tipoCompra,cuotasTotales:cuotas,cierre,origenGastoId:g.id};lista.push(pf);}
+ }
+ DB.set('pagos_fijos',lista);
+ if(aviso)alert(aviso);
+ return pf.id;
+}
+function gastoQuitarTarjeta(g){
+ if(!g.pagoFijoId)return;
+ const lista=getPagosFijos(),pf=lista.find(x=>x.id===g.pagoFijoId);
+ if(!pf)return;
+ if((pf.pagos||[]).length>0){alert('Esta compra ya tiene cuotas pagadas en Por pagar, así que ese pago se dejó. Si hace falta, eliminalo o corregilo desde Finanzas → Por pagar.');delete pf.origenGastoId;DB.set('pagos_fijos',lista);return;}
+ DB.set('pagos_fijos',lista.filter(x=>x.id!==g.pagoFijoId));
 }
 // Deshace SOLO el stock que había sumado un gasto anterior (nunca el precio: si el material tuvo compras
 // más nuevas después, "deshacer" el precio pisaría un dato más actualizado que el que se está tocando).
@@ -1153,6 +1194,8 @@ function guardarGasto(id){
  const total=Math.round(cant*precio*100)/100;
  const estado=v('mg-estado')==='a_pagar'?'a_pagar':'pagado';
  const medio=v('mg-medio')||'efectivo';
+ const conTarjeta=estado==='pagado'&&medio==='tarjeta';
+ const cuotas=Math.max(1,parseInt(v('mg-cuotas'))||1),tipoCompra=v('mg-tipocompra')||'insumo',cierre=v('mg-cierre')||'auto';
  const sinCaja=!!document.getElementById('mg-sincaja')?.checked;
  const materialIdStr=document.getElementById('mg-material')?.dataset.materialId;
  const materialId=materialIdStr?Number(materialIdStr):null;
@@ -1170,7 +1213,14 @@ function guardarGasto(id){
  } else g.fechaPago='';
  // La caja se recalcula siempre desde cero: se deshace el movimiento anterior (si había) y se crea el que corresponda.
  if(prev&&prev.movimientoId)revertirMovimientoEgreso(prev.movimientoId);
- g.movimientoId=gastoAplicarCaja(g);
+ if(conTarjeta){
+  g.cuotas=cuotas;g.tipoCompra=tipoCompra;g.cierre=cierre;g.movimientoId=null;
+  g.pagoFijoId=gastoSincronizarTarjeta(g,prev,cuotas,tipoCompra,cierre);
+ }else{
+  if(prev&&prev.pagoFijoId){gastoQuitarTarjeta(prev);}
+  delete g.pagoFijoId;delete g.cuotas;delete g.tipoCompra;delete g.cierre;
+  g.movimientoId=gastoAplicarCaja(g);
+ }
  // Igual con el stock: se deshace lo que este gasto había sumado antes (si cambió cantidad o material) y se
  // vuelve a aplicar con los datos actuales. El precio del material solo se toca si se pidió aplicar esta vez.
  if(prev&&prev.materialAjuste)revertirAjusteMaterial(prev.materialAjuste);
@@ -1190,6 +1240,7 @@ function eliminarGasto(id){
  // Si había descontado plata de la caja, se devuelve. Si había sumado stock a un material, también se resta.
  // Lo que vuelva de la Papelera queda solo como registro, sin volver a tocar ni la caja ni el stock.
  if(g.movimientoId){revertirMovimientoEgreso(g.movimientoId);g.movimientoId=null;g.sinCaja=true;}
+ if(g.pagoFijoId){gastoQuitarTarjeta(g);g.pagoFijoId=null;g.sinCaja=true;}
  if(g.materialAjuste){revertirAjusteMaterial(g.materialAjuste);g.materialAjuste=null;g.aplicarStock=false;}
  DB.set('gastos',lista);
  document.getElementById('modal-gasto')?.remove();
@@ -7702,9 +7753,26 @@ function eliminarPagoFijo(id){
 // ── Cuotas de tarjeta: cada cuota vence el día N (por defecto 10) del mes siguiente a la compra, y así cada mes ──
 // La fecha guardada en la compra es la de COMPRA; los vencimientos de cada cuota se calculan desde ahí.
 function tarjetaDiaVenc(){const d=parseInt(getFinCfg().diaVencTarjeta);return d>=1&&d<=28?d:10;}
+// Cierre de la tarjeta: lo comprado hasta el día de cierre entra en el resumen de este mes (la 1ª cuota vence el mes siguiente);
+// lo comprado después del cierre entra en el resumen siguiente (la 1ª cuota vence dos meses después). El cierre varía,
+// por eso se puede corregir en cada compra (p.cierre: 'auto' | 'este' | 'proximo').
+function tarjetaDiaCierre(){const d=parseInt(getFinCfg().diaCierreTarjeta);return d>=1&&d<=31?d:27;}
+function tarjetaDesfase(p){
+ if(p.cierre==='proximo')return 1;
+ if(p.cierre==='este')return 0;
+ const dia=parseInt((p.vencimiento||hoy()).slice(8,10))||1;
+ return dia>tarjetaDiaCierre()?1:0;
+}
+function tarjetaPrimeraCuotaTxt(fecha,cierre,n){
+ if(!fecha)return'';
+ const p={vencimiento:fecha,cierre:cierre||'auto',cuotasTotales:n||1};
+ const d=tarjetaCuotaFecha(p,1),u=n>1?tarjetaCuotaFecha(p,n):null;
+ const f=x=>{const a=x.split('-');return a[2]+'/'+a[1]+'/'+a[0];};
+ return 'La 1ª cuota vence el '+f(d)+(tarjetaDesfase(p)?' (la compra entra en el próximo resumen)':' (entra en el resumen de este mes)')+(u?' · la última el '+f(u):'');
+}
 function tarjetaCuotaFecha(p,k){
  const f=(p.vencimiento||hoy()).slice(0,10).split('-').map(Number);
- const idx=f[0]*12+(f[1]-1)+k;
+ const idx=f[0]*12+(f[1]-1)+k+tarjetaDesfase(p);
  const y=Math.floor(idx/12),m=idx%12+1;
  return y+'-'+String(m).padStart(2,'0')+'-'+String(tarjetaDiaVenc()).padStart(2,'0');
 }
@@ -7718,6 +7786,7 @@ function tarjetaCuotasPend(p){
  for(let k=pag+1;k<=n;k++)out.push({k,fecha:tarjetaCuotaFecha(p,k),monto:tarjetaValorCuota(p,k)});
  return out;
 }
+function tarjetaSetCierre(v){const d=parseInt(v);if(!(d>=1&&d<=31)){alert('Poné un día entre 1 y 31.');return;}const c=getFinCfg();c.diaCierreTarjeta=d;setFinCfg(c);renderFinanzas();}
 function tarjetaSetDia(v){const d=parseInt(v);if(!(d>=1&&d<=28)){alert('Poné un día entre 1 y 28.');return;}const c=getFinCfg();c.diaVencTarjeta=d;setFinCfg(c);renderFinanzas();}
 function semaforoPago(p){
  if(p.estado==='Pagado')return'verde';
@@ -8419,7 +8488,8 @@ function renderFinPagar(){
   if(mesesK.length)html+=`<div class="form-card" style="margin-bottom:10px"><h3>💳 A pagar por mes</h3>
    ${mesesK.map(ym=>{const m=porMes[ym],atras=ym<ymHoy;const nom=new Date(ym+'-01T00:00:00').toLocaleDateString('es-AR',{month:'long',year:'numeric'});
     return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--crema2)"><div><div style="font-size:13px;font-weight:600;text-transform:capitalize">${nom}${atras?' · atrasado':ym===ymHoy?' · este mes':''}</div><div style="font-size:11px;color:var(--gris)">vence el ${fmtF(m.venc)} · ${m.n} cuota${m.n>1?'s':''}</div></div><span style="font-weight:700;font-size:14px;color:${atras?'var(--rojo)':'var(--marron2)'}">${fmt(m.monto)}</span></div>`;}).join('')}
-   <div class="form-row" style="margin-top:10px;margin-bottom:0"><label>Día de vencimiento de la tarjeta</label><input type="number" min="1" max="28" value="${tarjetaDiaVenc()}" onchange="tarjetaSetDia(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">La primera cuota vence ese día del mes siguiente a la compra.</div></div></div>`;
+   <div class="form-row" style="margin-top:10px;margin-bottom:0"><label>Día de vencimiento de la tarjeta</label><input type="number" min="1" max="28" value="${tarjetaDiaVenc()}" onchange="tarjetaSetDia(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">Ese día vence cada cuota.</div></div>
+   <div class="form-row" style="margin-top:10px;margin-bottom:0"><label>Día de cierre de la tarjeta (aprox.)</label><input type="number" min="1" max="31" value="${tarjetaDiaCierre()}" onchange="tarjetaSetCierre(this.value)"><div style="font-size:10px;color:var(--gris);margin-top:3px">Lo comprado hasta ese día se paga el mes siguiente; lo comprado después, un mes más tarde. El cierre varía: en cada compra podés corregirlo.</div></div></div>`;
  }
  items.forEach(p=>{
  const sem=semaforoPago(p);
@@ -8468,10 +8538,11 @@ function abrirFormPagoFijo(id){
  <div class="form-row"><label id="mpf-label-concepto">Concepto</label><input type="text" id="mpf-concepto" value="${item?.concepto||''}" placeholder="Ej: Alquiler julio"></div>
  <div class="form-row" id="mpf-row-tipo" style="display:none"><label>Tipo de compra</label><select id="mpf-tipo">${Object.entries(TIPOS_COMPRA_TARJETA).map(([k,t])=>`<option value="${k}"${item?.tipoCompra===k?' selected':''}>${t.emoji} ${t.label}</option>`).join('')}</select></div>
  <div class="form-row"><label>Monto ($)</label><input type="number" id="mpf-monto" value="${item?.monto||''}" placeholder="0"></div>
- <div class="form-row" id="mpf-row-cuotas" style="display:none"><label>Cantidad de cuotas</label><input type="number" id="mpf-cuotas" min="1" step="1" value="${item?.cuotasTotales||1}"></div>
+ <div class="form-row" id="mpf-row-cuotas" style="display:none"><label>Cantidad de cuotas</label><input type="number" id="mpf-cuotas" min="1" step="1" value="${item?.cuotasTotales||1}" oninput="mpfPreviewTarjeta()">
+  <label style="margin-top:8px">Cierre de la tarjeta</label><select id="mpf-cierre" onchange="mpfPreviewTarjeta()"><option value="auto"${(item?.cierre||'auto')==='auto'?' selected':''}>Automático (según el día de cierre)</option><option value="este"${item?.cierre==='este'?' selected':''}>Entra en el resumen de este mes</option><option value="proximo"${item?.cierre==='proximo'?' selected':''}>Entra en el próximo resumen</option></select><div id="mpf-cierre-txt" style="font-size:11px;color:var(--gris);margin-top:4px"></div></div>
  <div class="form-row" id="mpf-row-empleado" style="display:none"><label>Empleado (opcional)</label><select id="mpf-empleado"><option value="">— General / varios —</option>${getPersonalObjs().map(p=>`<option value="${p.id}"${item?.personalId===p.id?' selected':''}>${gastoEsc(p.nombre)}</option>`).join('')}</select>
   <div style="font-size:10px;color:var(--gris);margin-top:3px">Si elegís a alguien, pagado y saldo se toman directo de sus retiros en Personal — no hace falta cargarlo dos veces.</div></div>
- <div class="form-row"><label id="mpf-label-venc">Vencimiento</label><input type="date" id="mpf-venc" value="${item?.vencimiento||''}"></div>
+ <div class="form-row"><label id="mpf-label-venc">Vencimiento</label><input type="date" id="mpf-venc" value="${item?.vencimiento||''}" onchange="mpfPreviewTarjeta()"></div>
  <div class="form-row"><label>Prioridad</label><select id="mpf-prio">${['Normal','Alta','Urgente'].map(p=>`<option${item?.prioridad===p?' selected':''}>${p}</option>`).join('')}</select></div>
  <div class="btn-row" style="margin-top:16px">
  <button class="btn btn-secondary" onclick="document.getElementById('modal-pago-fijo').remove()">Cancelar</button>
@@ -8484,6 +8555,10 @@ function abrirFormPagoFijo(id){
 }
 // Una compra con tarjeta es un gasto en cuotas: pide producto, tipo (insumo/herramienta/inversión) y cantidad
 // de cuotas, en vez de los campos genéricos de un pago fijo común.
+function mpfPreviewTarjeta(){
+ const e=document.getElementById('mpf-cierre-txt');if(!e)return;
+ e.textContent=document.getElementById('mpf-cat')?.value==='tarjetas'?tarjetaPrimeraCuotaTxt(document.getElementById('mpf-venc')?.value,document.getElementById('mpf-cierre')?.value,parseInt(document.getElementById('mpf-cuotas')?.value)||1):'';
+}
 function mpfToggleTarjeta(){
  const cat=document.getElementById('mpf-cat')?.value;
  const esTarjeta=cat==='tarjetas';
@@ -8492,6 +8567,7 @@ function mpfToggleTarjeta(){
  document.getElementById('mpf-row-empleado').style.display=cat==='sueldos'?'':'none';
  document.getElementById('mpf-label-concepto').textContent=esTarjeta?'Producto':'Concepto';
  document.getElementById('mpf-label-venc').textContent=esTarjeta?'Fecha de compra':'Vencimiento';
+ mpfPreviewTarjeta();
 }
 function guardarPagoFijoForm(id){
  const prev=id?getPagosFijos().find(p=>p.id===id):null;
@@ -8510,6 +8586,8 @@ function guardarPagoFijoForm(id){
  if(esTarjeta){
   obj.tipoCompra=document.getElementById('mpf-tipo')?.value||'insumo';
   obj.cuotasTotales=Math.max(1,parseInt(document.getElementById('mpf-cuotas')?.value)||1);
+  obj.cierre=document.getElementById('mpf-cierre')?.value||'auto';
+  if(prev&&prev.origenGastoId)obj.origenGastoId=prev.origenGastoId;
  }
  if(categoria==='sueldos'){
   const empSel=document.getElementById('mpf-empleado')?.value;
