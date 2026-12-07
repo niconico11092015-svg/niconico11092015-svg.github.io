@@ -3994,7 +3994,8 @@ function buildFormPresup(num,item){
   </div>
   <div class="form-card"><h3>🪑 Diseño de muebles (HitHub)</h3>
     <p style="font-size:12px;color:var(--gris);margin-bottom:10px">${item?'Se guardan los cambios del presupuesto y se abre HitHub para diseñar o editar los muebles de este presupuesto.':'Se guarda el presupuesto (hace falta apellido o nombre del cliente) y se abre HitHub para diseñar el mueble.'}</p>
-    <button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick="disenarDesdeForm(${num})">💾 Guardar y diseñar con HitHub</button>
+    <button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick="disenarDesdeForm(${num},'mueble')">💾 Guardar y diseñar un mueble</button>
+    <button class="btn btn-secondary" style="width:100%;margin-top:6px" onclick="disenarDesdeForm(${num},'ambiente')">🏠 Guardar y diseñar el ambiente con sus muebles</button>
   </div>
   <div class="form-card"><h3>💳 Condición de pago</h3>
     <div class="form-row"><label>Forma de pago</label>
@@ -4756,8 +4757,8 @@ function descontarStockPresupuesto(obj){
  DB.set('materiales',lista);
  return negativos;
 }
-function disenarDesdeForm(num){
- window._hhTrasGuardar=true;
+function disenarDesdeForm(num,modo){
+ window._hhTrasGuardar=true;window._hhModo=modo||'mueble';
  try{guardarPresup(num);}finally{window._hhTrasGuardar=false;}
 }
 function guardarPresup(num){
@@ -4840,11 +4841,11 @@ function guardarPresupInterno(num){
  crearOTdesdePresup(obj);
  }catch(e){
  alert('⚠️ No se pudo crear la Orden de Trabajo automáticamente.\nDetalle: '+e.message+'\n\nEl presupuesto quedó guardado como Aprobado igual. Podés crear la Orden manualmente desde Órdenes de Trabajo.');
- DB.set('borrador_presupuesto',[]); actualizarStats(); if(window._hhTrasGuardar){window._hhTrasGuardar=false;abrirHitHub('presupuesto',obj.id,null);}else volverDeForm();
+ DB.set('borrador_presupuesto',[]); actualizarStats(); if(window._hhTrasGuardar){window._hhTrasGuardar=false;abrirHitHub('presupuesto',obj.id,null,window._hhModo);}else volverDeForm();
  }
  return;
  }
- DB.set('borrador_presupuesto',[]); actualizarStats(); if(window._hhTrasGuardar){window._hhTrasGuardar=false;abrirHitHub('presupuesto',obj.id,null);}else volverDeForm();
+ DB.set('borrador_presupuesto',[]); actualizarStats(); if(window._hhTrasGuardar){window._hhTrasGuardar=false;abrirHitHub('presupuesto',obj.id,null,window._hhModo);}else volverDeForm();
 }
 
 
@@ -4901,7 +4902,7 @@ function crearOTdesdePresup(presup){
  }
  const num=DB.nextNum('ordenes');
  const desc=presup.items&&presup.items.length>0?presup.items.map(i=>i.desc).filter(Boolean).join(', '):presup.desc;
- const obj={id:DB.nuevoId(),num,fecha:hoy(),apellido:presup.apellido,nombre:presup.nombre,desc:desc||presup.desc,tel:presup.tel||'',operario:'',entrega:'',medidas:'',materiales:presup.items?presup.items.map(i=>`${i.cant}x ${i.desc}`).join('\n'):'',instrucciones:'',costo:totalFinalPresup(presup),senia:0,pagosOT:[],prioridad:presup.prioridad||'Normal',estado:'Pendiente',notas:presup.condPago==='credito'?'💳 Venta con Crédito de la Casa':'',presupOrigen:presup.nombreArchivo,presupId:presup.id,clienteId:presup.clienteId||buscarOCrearCliente(presup.apellido,presup.nombre,presup.tel),nombreArchivo:nomArchivo('ordenes',num,presup.apellido,presup.nombre,desc),imagen:'',createdAt:Date.now(),updatedAt:Date.now()};
+ const obj={id:DB.nuevoId(),num,fecha:hoy(),creadoTs:Date.now(),apellido:presup.apellido,nombre:presup.nombre,desc:desc||presup.desc,tel:presup.tel||'',operario:'',entrega:'',medidas:'',materiales:presup.items?presup.items.map(i=>`${i.cant}x ${i.desc}`).join('\n'):'',instrucciones:'',costo:totalFinalPresup(presup),senia:0,pagosOT:[],prioridad:presup.prioridad||'Normal',estado:'Pendiente',notas:presup.condPago==='credito'?'💳 Venta con Crédito de la Casa':'',presupOrigen:presup.nombreArchivo,presupId:presup.id,clienteId:presup.clienteId||buscarOCrearCliente(presup.apellido,presup.nombre,presup.tel),nombreArchivo:nomArchivo('ordenes',num,presup.apellido,presup.nombre,desc),imagen:'',createdAt:Date.now(),updatedAt:Date.now()};
  const lista=DB.get('ordenes'); lista.push(obj); DB.set('ordenes',lista);
  // Guardar link otId en el presupuesto
  const listaP=DB.get('presupuestos');
@@ -5166,7 +5167,30 @@ let detalleActual={tipo:'',id:0};
 // Cada diseño: {id,n,tipo,cont,dueno:{tipo:'presupuesto'|'producto',id},vigente,versiones:[{v,fecha,motivo,mueble,hoja,svg:[hoja1,hoja2]}]}.
 // Se guarda en su propia lista ('disenos') para no volver pesada la de presupuestos; la OT llega al diseño por su presupuesto.
 function getDisenos(dt,id){return(DB.get('disenos')||[]).filter(d=>d&&d.dueno&&d.dueno.tipo===dt&&d.dueno.id===id).sort((a,b)=>(a.n||0)-(b.n||0));}
-function dsEtiqueta(d){return 'Mueble '+d.n+' · '+d.tipo+' '+d.cont;}
+function dsEtiqueta(d){return d.clase==='ambiente'?'Ambiente '+d.cont+(d.nombre?' · '+d.nombre:''):'Mueble '+d.n+' · '+d.tipo+' '+d.cont;}
+function dsDifMuebles(ant,nueva){const a={},n={},o=[];(ant||[]).forEach(x=>a[x.pid]=x);(nueva||[]).forEach(x=>n[x.pid]=x);
+ (nueva||[]).forEach(x=>{if(!a[x.pid])o.push('+ Mueble '+x.n+': '+x.nombre);else if(a[x.pid].ancho!==x.ancho||a[x.pid].alto!==x.alto||a[x.pid].prof!==x.prof)o.push('~ Mueble '+x.n+': '+x.nombre+' cambió de medida');});
+ (ant||[]).forEach(x=>{if(!n[x.pid])o.push('− Mueble '+x.n+': '+x.nombre);});return o;}
+// Resumen del ambiente dentro de la tarjeta: miniatura, medidas del cuarto y lista numerada de muebles (la identidad del mueble es su pid, el número no se reutiliza)
+function dsAmbInfo(d,v,soloVer){
+ if(d.clase!=='ambiente'||!v)return'';
+ const r=v.resumen||{};
+ const partes=[r.X&&r.Z?`Cuarto ${Math.round(r.X/10)} × ${Math.round(r.Z/10)} cm`:'',r.piso||'',r.paredes?r.paredes+' pared'+(r.paredes>1?'es':''):'',r.aberturas?r.aberturas+' ventana/puerta'+(r.aberturas>1?'s':''):'',r.artefactos?r.artefactos+' artefacto'+(r.artefactos>1?'s':''):''].filter(Boolean).join(' · ');
+ // cambios hechos DESPUES de aprobar el presupuesto (cuando ya existe la orden de trabajo)
+ let post=[],marcados={};
+ const pr=(DB.get('presupuestos')||[]).find(x=>x.id===d.dueno.id),ot=pr&&d.dueno.tipo==='presupuesto'?otVinculada(pr):null;
+ if(ot){
+  const vs=(d.versiones||[]).filter(x=>x.v>1&&(ot.creadoTs?(x.ts||0)>ot.creadoTs:(x.fecha||'')>(ot.fecha||'')));
+  vs.forEach(x=>(x.cambios||[]).forEach(c=>{if(!post.includes(c))post.push(c);const m=/Mueble (\d+):/.exec(c);if(m)marcados[m[1]]=1;}));
+ }
+ const hojaBtn=x=>soloVer&&v.ambiente&&v.ambiente.muebles&&v.ambiente.muebles[x.pid]?` <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="dsAbrirHoja('${d.id}','${x.pid}',${v.v})">📄 Hoja de taller</button>`:'';
+ const li=(v.lista||[]).slice().sort((a,b)=>a.n-b.n).map(x=>`<div style="font-size:12px;padding:3px 0">• <b>Mueble ${x.n}</b> · ${gastoEsc(x.nombre)} <span style="color:var(--gris)">${x.ancho} × ${x.alto} × ${x.prof} mm</span>${marcados[x.n]?' <b style="color:#B26A00">⚠ cambió</b>':''}${hojaBtn(x)}</div>`).join('');
+ return `${partes?`<div style="font-size:11px;color:var(--gris);margin:4px 0">${gastoEsc(partes)}</div>`:''}
+  ${post.length?`<div style="background:#FFF3E0;border:1px solid #FFB74D;border-radius:8px;padding:6px 8px;margin:4px 0;font-size:11px;color:#8A5300"><b>⚠️ Cambió después de aprobar:</b><br>${post.map(gastoEsc).join('<br>')}</div>`:''}
+  ${li?`<div style="margin-top:4px">${li}</div>`:'<div style="font-size:12px;color:var(--gris)">Sin muebles todavía.</div>'}
+  <div style="margin-top:6px"><button class="btn btn-secondary" style="padding:4px 10px;font-size:11px" onclick="dsVerAmbiente('${d.id}')">📋 Lista imprimible</button></div>
+  ${(v.cambios||[]).length&&d.versiones.length>1?`<div style="font-size:11px;color:var(--gris);margin-top:4px">${v.cambios.map(gastoEsc).join('<br>')}</div>`:''}`;
+}
 function dsVig(d,v){const n=v||d.vigente;return(d.versiones||[]).find(x=>x.v===n)||null;}
 function dsCardHtml(dt,id,soloVer){
  const ds=getDisenos(dt,id);
@@ -5181,17 +5205,54 @@ function dsCardHtml(dt,id,soloVer){
   h+=`<div class="res-row" style="align-items:flex-start;gap:8px;flex-wrap:wrap"><div style="flex:1;min-width:150px"><div style="font-weight:700">${gastoEsc(dsEtiqueta(d))}</div>
    <div style="font-size:11px;color:var(--gris)">${gastoEsc(med)}versión ${d.vigente} de ${(d.versiones||[]).length} · ${fmtF(v.fecha)}</div>
    ${car?`<div style="font-size:11px;color:var(--gris)">${gastoEsc(car)}</div>`:''}
-   ${v.motivo&&d.versiones.length>1?`<div style="font-size:11px;color:var(--gris)">Último cambio: ${gastoEsc(v.motivo)}</div>`:''}</div>
-   <button class="btn btn-secondary" style="flex:none;padding:6px 10px;font-size:12px" onclick="dsVerHoja('${d.id}')">📄 Hoja</button>
+   ${v.motivo&&d.versiones.length>1?`<div style="font-size:11px;color:var(--gris)">Último cambio: ${gastoEsc(v.motivo)}</div>`:''}${dsAmbInfo(d,v,soloVer)}</div>
+   <button class="btn btn-secondary" style="flex:none;padding:6px 10px;font-size:12px" onclick="dsVerHoja('${d.id}')">${d.clase==='ambiente'?'🧊 Ver 3D':'📄 Hoja'}</button>
    ${soloVer?'':`<button class="btn btn-secondary" style="flex:none;padding:6px 10px;font-size:12px" onclick='abrirHitHub("${dt}",${idj},"${d.id}")'>✏️ Editar</button>`}
    ${!soloVer&&(d.versiones||[]).length>1?`<details style="flex-basis:100%;margin-top:4px"><summary style="font-size:12px;cursor:pointer">🕘 Versiones (${d.versiones.length})</summary>${d.versiones.slice().reverse().map(x=>`<div style="display:flex;gap:6px;align-items:center;font-size:11px;padding:4px 0;border-top:1px solid var(--borde,#e5dccb)"><span style="flex:1">v${x.v}${x.v===d.vigente?' (vigente)':''} · ${fmtF(x.fecha)} · ${gastoEsc(x.motivo||'')}</span><button class="btn btn-secondary" style="flex:none;padding:3px 8px;font-size:11px" onclick="dsVerHoja('${d.id}',${x.v})">Ver</button>${x.v===d.vigente?'':`<button class="btn btn-secondary" style="flex:none;padding:3px 8px;font-size:11px" onclick="dsRestaurar('${d.id}',${x.v})">Restaurar</button>`}</div>`).join('')}</details>`:''}</div>`;
  });
- if(!soloVer)h+=`<button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick='abrirHitHub("${dt}",${idj},null)'>＋ Diseñar mueble con HitHub</button>`;
+ if(!soloVer)h+=`<button class="btn btn-secondary" style="width:100%;margin-top:8px" onclick='abrirHitHub("${dt}",${idj},null,"mueble")'>＋ Diseñar mueble con HitHub</button>`+(dt==='presupuesto'?`<button class="btn btn-secondary" style="width:100%;margin-top:6px" onclick='abrirHitHub("${dt}",${idj},null,"ambiente")'>🏠 Diseñar ambiente con sus muebles</button>`:'');
  return h+'</div>';
 }
 // Abre las hojas de taller (versión vigente, o la que se pida) en una ventana lista para imprimir en A3 apaisada.
+function dsVerAmbiente(disenoId,ver){
+ const d=(DB.get('disenos')||[]).find(x=>x.id===disenoId);
+ const v=d&&dsVig(d,ver);
+ if(!v)return;
+ const w=window.open('','_blank');
+ if(!w){alert('El navegador bloqueó la ventana. Permití las ventanas emergentes para verlo.');return;}
+ const r=v.resumen||{};
+ const filas=(v.lista||[]).slice().sort((a,b)=>a.n-b.n).map(x=>`<tr><td>${x.n}</td><td>${gastoEsc(x.nombre)}</td><td>${x.ancho} × ${x.alto} × ${x.prof}</td></tr>`).join('');
+ w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${gastoEsc(dsEtiqueta(d))}</title><style>body{font-family:Arial,sans-serif;margin:0;padding:16px;max-width:760px}img{width:100%;border-radius:8px;border:1px solid #ccc}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{border:1px solid #999;padding:6px 8px;text-align:left;font-size:14px}h2{margin:0 0 4px}.m{color:#555;font-size:13px}button{padding:8px 14px;margin-bottom:10px}@media print{button{display:none}}</style></head><body><button onclick="print()">🖨 Imprimir</button><h2>${gastoEsc(dsEtiqueta(d))}</h2><div class="m">Versión ${v.v} de ${d.versiones.length} · ${fmtF(v.fecha)}${v.motivo?' · '+gastoEsc(v.motivo):''}${r.X&&r.Z?' · Cuarto '+Math.round(r.X/10)+' × '+Math.round(r.Z/10)+' cm':''}</div><table><tr><th>N.º</th><th>Mueble</th><th>Medidas (mm)</th></tr>${filas||'<tr><td colspan="3">Sin muebles</td></tr>'}</table>${(v.cambios||[]).length&&d.versiones.length>1?`<p class="m">${v.cambios.map(gastoEsc).join('<br>')}</p>`:''}</body></html>`);
+ w.document.close();
+}
+function dsTituloDe(d){
+ if(d.dueno.tipo==='presupuesto'){const p=(DB.get('presupuestos')||[]).find(x=>x.id===d.dueno.id);if(p)return `Presupuesto ${pre('presupuestos')}-${String(p.num).padStart(3,'0')} · ${(p.apellido||'')} ${(p.nombre||'')}`.trim();}
+ return 'Producto';
+}
+// El diseño es solo codigo: el 3D se dibuja en HitHub leyendo la version guardada (solo lectura).
+function dsVer3D(disenoId,ver){
+ const d=(DB.get('disenos')||[]).find(x=>x.id===disenoId);if(!d)return;
+ try{localStorage.setItem('hithub_puente',JSON.stringify({ts:Date.now(),modo:'ambiente',soloVer:true,ver:ver||d.vigente,dueno:d.dueno,titulo:dsTituloDe(d),existentes:[],diseno:d}));
+  localStorage.setItem('hithub_vuelta',JSON.stringify({ts:Date.now(),dt:d.dueno.tipo,id:d.dueno.id,ot:detalleActual&&detalleActual.tipo==='ordenes'?detalleActual.id:null}));}
+ catch(e){alert('No se pudo abrir el 3D: el navegador bloquea el almacenamiento.');return;}
+ location.href='hithub.html#libre';
+}
+// Hoja de taller de UN mueble del ambiente: se dibuja en HitHub leyendo el codigo del mueble guardado (solo lectura).
+function dsAbrirHoja(disenoId,pid,ver){
+ const d=(DB.get('disenos')||[]).find(x=>x.id===disenoId);const v=d&&dsVig(d,ver);
+ const m=v&&v.ambiente&&v.ambiente.muebles&&v.ambiente.muebles[pid];
+ if(!m){alert('Ese mueble no tiene datos guardados.');return;}
+ const it=(v.lista||[]).find(x=>x.pid===pid)||{};
+ const pr=(DB.get('presupuestos')||[]).find(x=>x.id===d.dueno.id),ot=pr?otVinculada(pr):null;
+ const otTxt=ot?`${pre('ordenes')}-${String(ot.num).padStart(3,'0')}`:'';
+ try{localStorage.setItem('hithub_puente',JSON.stringify({ts:Date.now(),modo:'hoja',ot:otTxt,mueble:m,dueno:d.dueno,titulo:`${dsEtiqueta(d)} · Mueble ${it.n||''} · ${it.nombre||m.nombre||''}`.trim()}));
+  localStorage.setItem('hithub_vuelta',JSON.stringify({ts:Date.now(),dt:d.dueno.tipo,id:d.dueno.id,ot:detalleActual&&detalleActual.tipo==='ordenes'?detalleActual.id:null}));}
+ catch(e){alert('No se pudo abrir la hoja: el navegador bloquea el almacenamiento.');return;}
+ location.href='hithub.html#diseno';
+}
 function dsVerHoja(disenoId,ver){
  const d=(DB.get('disenos')||[]).find(x=>x.id===disenoId);
+ if(d&&d.clase==='ambiente'){dsVer3D(disenoId,ver);return;}
  const v=d&&dsVig(d,ver);
  if(!v||!(v.svg||[]).length){alert('Este diseño no tiene hoja guardada.');return;}
  const w=window.open('','_blank');
@@ -5207,7 +5268,8 @@ function dsRestaurar(disenoId,ver){
  if(!o)return;
  if(!confirm('¿Volver a la versión '+ver+' de "'+dsEtiqueta(d)+'"?\n\nSe guarda como una versión nueva y las demás quedan guardadas.'))return;
  const nv=Math.max(...d.versiones.map(x=>x.v))+1;
- d.versiones.push({v:nv,fecha:hoy(),motivo:'Restaurada la versión '+ver,mueble:JSON.parse(JSON.stringify(o.mueble)),hoja:JSON.parse(JSON.stringify(o.hoja||{})),svg:(o.svg||[]).slice()});
+ if(d.clase==='ambiente'){const ult=d.versiones[d.versiones.length-1];d.versiones.push({v:nv,fecha:hoy(),motivo:'Restaurada la versión '+ver,ambiente:JSON.parse(JSON.stringify(o.ambiente)),lista:JSON.parse(JSON.stringify(o.lista||[])),cambios:dsDifMuebles(ult.lista,o.lista),resumen:JSON.parse(JSON.stringify(o.resumen||{})),img:o.img||''});}
+ else d.versiones.push({v:nv,fecha:hoy(),motivo:'Restaurada la versión '+ver,mueble:JSON.parse(JSON.stringify(o.mueble)),hoja:JSON.parse(JSON.stringify(o.hoja||{})),svg:(o.svg||[]).slice()});
  d.vigente=nv;d.updatedAt=Date.now();
  DB.set('disenos',lista);
  if(d.dueno.tipo==='presupuesto')verDetalle('presupuestos',d.dueno.id);
@@ -5215,20 +5277,32 @@ function dsRestaurar(disenoId,ver){
  mostrarToastSync('🕘 Versión '+ver+' restaurada como versión '+nv);
 }
 // Puente: la app prepara el contexto, abre HitHub (misma carpeta del sitio) y HitHub devuelve el diseño en 'hithub_salida'.
-function abrirHitHub(dt,id,disenoId){
+function abrirHitHub(dt,id,disenoId,modo){
  const ex=getDisenos(dt,id);
  const d=disenoId?ex.find(x=>x.id===disenoId):null;
+ const modo2=modo||(d&&d.clase==='ambiente'?'ambiente':'mueble');
  let titulo='';
  if(dt==='presupuesto'){const p=(DB.get('presupuestos')||[]).find(x=>x.id===id);if(p)titulo=`Presupuesto ${pre('presupuestos')}-${String(p.num).padStart(3,'0')} · ${(p.apellido||'')} ${(p.nombre||'')}`.trim();}
  else{const pr=(DB.get('productos')||[]).find(x=>x.id===id);titulo='Producto: '+(pr?pr.nombre:'');}
- try{localStorage.setItem('hithub_puente',JSON.stringify({ts:Date.now(),dueno:{tipo:dt,id},titulo,existentes:ex.map(x=>({n:x.n,tipo:x.tipo,cont:x.cont})),diseno:d||null}));}
+ try{localStorage.setItem('hithub_puente',JSON.stringify({ts:Date.now(),modo:modo2,dueno:{tipo:dt,id},titulo,existentes:ex.map(x=>({n:x.n,tipo:x.tipo,cont:x.cont})),diseno:d||null}));}
  catch(e){alert('No se pudo preparar el diseño: el navegador bloquea el almacenamiento.');return;}
- location.href='hithub.html';
+ try{localStorage.setItem('hithub_vuelta',JSON.stringify({ts:Date.now(),dt,id,ot:null}));}catch(e){}
+ location.href='hithub.html#'+(modo2==='ambiente'?'libre':'diseno');
 }
 function recibirDeHitHub(){
  let s=null;try{s=JSON.parse(localStorage.getItem('hithub_salida')||'null');}catch(e){}
  const d=s&&s.diseno;
- if(!d||!d.id||!d.dueno||d.dueno.id==null||!Array.isArray(d.versiones)||!d.versiones.length)return;
+ if(!d||!d.id||!d.dueno||d.dueno.id==null||!Array.isArray(d.versiones)||!d.versiones.length){
+  // volvió de HitHub sin guardar (solo miró): lo dejamos donde estaba
+  let vu=null;try{vu=JSON.parse(localStorage.getItem('hithub_vuelta')||'null');localStorage.removeItem('hithub_vuelta');}catch(e){}
+  if(vu&&Date.now()-(vu.ts||0)<12*3600*1000&&!localStorage.getItem('hithub_puente')){
+   if(vu.ot&&(DB.get('ordenes')||[]).some(o=>o.id===vu.ot)){pantalla='ordenes';verDetalle('ordenes',vu.ot);}
+   else if(vu.dt==='presupuesto'&&(DB.get('presupuestos')||[]).some(p=>p.id===vu.id)){pantalla='presupuestos';verDetalle('presupuestos',vu.id);}
+   else if(vu.dt==='producto'&&(DB.get('productos')||[]).some(p=>p.id===vu.id)){pantalla='precios';abrirProducto(vu.id);}
+  }
+  return;
+ }
+ try{localStorage.removeItem('hithub_vuelta');}catch(e){}
  try{localStorage.removeItem('hithub_salida');localStorage.removeItem('hithub_puente');}catch(e){}
  const lista=(DB.get('disenos')||[]).slice();
  const i=lista.findIndex(x=>x.id===d.id);
