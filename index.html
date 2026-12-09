@@ -8264,6 +8264,35 @@ function renderFinanzas(){
 }
 
 
+// Tarjeta de crédito: lo que hay que pagar en los próximos 3 meses (mes siguiente al actual y dos más),
+// más lo que todavía falte del mes actual (o atrasado). Usa las mismas cuotas que Por Pagar → Tarjetas.
+function tarjetaProyeccion3Meses(){
+ const ymHoy=hoy().slice(0,7);
+ const yh=parseInt(ymHoy.slice(0,4)),mh=parseInt(ymHoy.slice(5,7));
+ const meses=[1,2,3].map(k=>{const i=yh*12+(mh-1)+k;return Math.floor(i/12)+'-'+String(i%12+1).padStart(2,'0');});
+ const porMes={};meses.forEach(ym=>porMes[ym]={monto:0,n:0});
+ let actual=0,nActual=0;
+ const movIds=new Set(getMovimientos().map(m=>m.id));
+ const sumar=(ym,monto)=>{if(!(monto>0))return;if(ym<=ymHoy){actual+=monto;nActual++;}else if(porMes[ym]){porMes[ym].monto+=monto;porMes[ym].n++;}};
+ getPagosFijos().filter(p=>p.categoria==='tarjetas'&&p.estado!=='Pagado').forEach(p=>{
+  if(p.cuotasTotales>0)tarjetaCuotasPend(p).forEach(c=>sumar(c.fecha.slice(0,7),c.monto));
+  else sumar((p.vencimiento||hoy()).slice(0,7),saldoPagoFijo(p,movIds));
+ });
+ return{meses:meses.map(ym=>({ym,monto:porMes[ym].monto,n:porMes[ym].n})),actual,nActual,ymHoy};
+}
+function renderTarjetaProyeccion(){
+ const t=tarjetaProyeccion3Meses();
+ const nom=ym=>new Date(ym+'-01T00:00:00').toLocaleDateString('es-AR',{month:'long'});
+ const total3=t.meses.reduce((s,m)=>s+m.monto,0);
+ return `<div onclick="setFinTab('pagar')" style="cursor:pointer;background:var(--blanco);border-radius:12px;padding:14px;box-shadow:var(--sombra);margin-bottom:14px;border-left:4px solid var(--rojo)">
+ <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px"><div style="font-family:'Playfair Display',serif;font-size:15px;color:var(--marron)">💳 Tarjeta · próximos 3 meses</div><div style="font-size:11px;color:var(--gris)">vence el día ${tarjetaDiaVenc()}</div></div>
+ <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+ ${t.meses.map(m=>`<div style="background:var(--crema2);border-radius:10px;padding:10px 6px;text-align:center"><div style="font-size:11px;font-weight:700;color:var(--marron2);text-transform:capitalize">${nom(m.ym)}</div><div style="font-family:'Playfair Display',serif;font-size:15px;font-weight:700;color:${m.monto>0?'var(--rojo)':'var(--verde2)'};margin-top:4px">${fmt(m.monto)}</div><div style="font-size:10px;color:var(--gris);margin-top:2px">${m.n?m.n+' cuota'+(m.n>1?'s':''):'sin cuotas'}</div></div>`).join('')}
+ </div>
+ <div style="display:flex;justify-content:space-between;font-size:12px;margin-top:10px"><span style="color:var(--gris)">Total de los 3 meses</span><span style="font-weight:700;color:var(--marron)">${fmt(total3)}</span></div>
+ ${t.actual>0?`<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;padding-top:6px;border-top:1px solid var(--crema2)"><span style="color:var(--rojo)"><span style="text-transform:capitalize">${nom(t.ymHoy)}</span> (este mes): todavía falta pagar</span><span style="font-weight:700;color:var(--rojo)">${fmt(t.actual)}</span></div>`:''}
+ </div>`;
+}
 function renderFinPanel(){
  const cfg=getFinCfg();
  const saldoBanco=cfg.saldoBanco||0,saldoEfectivo=cfg.saldoEfectivo||0;
@@ -8279,6 +8308,7 @@ function renderFinPanel(){
  <div style="font-size:13px;font-weight:700;color:rgba(255,255,255,.9);text-transform:uppercase;letter-spacing:.5px">${sem.label}</div>
  <div style="font-family:'Playfair Display',serif;font-size:14px;color:rgba(255,255,255,.85);margin-top:4px">Saldo proyectado a 30 días: ${fmt(proy30)}</div>
  </div>
+ ${renderTarjetaProyeccion()}
  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
  <div style="background:var(--blanco);border-radius:12px;padding:14px;box-shadow:var(--sombra)"><div style="font-size:10px;color:var(--gris);text-transform:uppercase;font-weight:600">🏦 Banco</div><div style="font-family:'Playfair Display',serif;font-size:20px;font-weight:700;color:var(--azul);margin-top:4px">${fmt(saldoBanco)}</div></div>
  <div style="background:var(--blanco);border-radius:12px;padding:14px;box-shadow:var(--sombra)"><div style="font-size:10px;color:var(--gris);text-transform:uppercase;font-weight:600">💵 Efectivo</div><div style="font-family:'Playfair Display',serif;font-size:20px;font-weight:700;color:var(--verde2);margin-top:4px">${fmt(saldoEfectivo)}</div></div>
