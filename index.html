@@ -8542,6 +8542,7 @@ function renderFinPagar(){
  <button class="cobro-btn cobro-btn-ver" onclick="abrirFormPagoFijo(${p.id})">✏️ Editar</button>
  <button class="cobro-btn" style="background:var(--rojo-cl);color:var(--rojo)" onclick="eliminarPagoFijo(${p.id})">🗑</button>
  </div>
+ ${esTarjeta&&cuotasPagadas>0?`<button class="cobro-btn" style="width:100%;margin-top:8px;background:var(--crema2);color:var(--marron2)" onclick="abrirCorregirCuotas(${p.id})">↩️ Corregir cuotas tildadas (${cuotasPagadas} de ${p.cuotasTotales})</button>`:''}
  ${nSueltos?`<button class="cobro-btn" style="width:100%;margin-top:8px;background:var(--amarillo-cl);color:var(--amarillo)" onclick="abrirVincularPagos(${p.id})">🔗 Hay ${nSueltos} pago(s) suelto(s) de esta categoría · vincular</button>`:''}
  </div>`;
  });
@@ -8550,7 +8551,7 @@ function renderFinPagar(){
  if(pagados.length){
  html+=`<div class="cobros-seccion-title">✅ Pagados recientemente</div>`;
  pagados.slice(-5).reverse().forEach(p=>{
- html+=`<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--crema2);font-size:12px;color:var(--gris)"><span>${p.concepto}</span><span>${fmt(p.monto)}</span></div>`;
+ html+=p.cuotasTotales>0?`<div onclick="abrirCorregirCuotas(${p.id})" style="cursor:pointer;display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--crema2);font-size:12px;color:var(--gris)"><span>💳 ${p.concepto} · ${(p.pagos||[]).length} de ${p.cuotasTotales} cuotas <span style="color:var(--marron2)">↩️ corregir</span></span><span>${fmt(p.monto)}</span></div>`:`<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--crema2);font-size:12px;color:var(--gris)"><span>${p.concepto}</span><span>${fmt(p.monto)}</span></div>`;
  });
  }
  if(!pendientes.length&&!pagados.length)html+=`<div class="empty-state"><div class="e-ico">📤</div><p>No hay pagos registrados.<br>Tocá "＋ Agregar pago".</p></div>`;
@@ -8761,6 +8762,48 @@ function registrarPagoParcial(id){
  if(pagadoTotal>=(p.monto||0)){p.estado='Pagado';p.fechaPago=fecha;} else p.estado='Pendiente';
  DB.set('pagos_fijos',lista);
  abrirPagoParcial(id);
+ renderFinanzas();
+}
+// Corregir cuotas de tarjeta tildadas de más: se indica cuántas se pagaron de verdad y se destildan las
+// últimas (las más recientes), devolviendo a la caja la plata de cada una, igual que el 🗑 de cada cuota.
+function abrirCorregirCuotas(id){
+ const p=getPagosFijos().find(x=>x.id===id);
+ if(!p||!(p.cuotasTotales>0))return;
+ const n=(p.pagos||[]).length;
+ document.getElementById('modal-corregir-cuotas')?.remove();
+ const overlay=document.createElement('div');
+ overlay.className='modal-overlay';overlay.id='modal-corregir-cuotas';
+ overlay.innerHTML=`<div class="modal-box">
+ <h3>↩️ Corregir cuotas</h3>
+ <p style="font-size:12px;color:var(--gris);margin-top:-6px;margin-bottom:10px">💳 ${gastoEsc(p.concepto)} · ${p.cuotasTotales} cuotas</p>
+ <div class="res-row"><span class="rl">Cuotas tildadas hoy</span><span class="rv">${n} de ${p.cuotasTotales}</span></div>
+ <div class="form-row" style="margin-top:10px"><label>¿Cuántas cuotas pagaste de verdad?</label><input type="number" id="mcc-cant" min="0" max="${n}" step="1" value="${Math.max(0,n-1)}"></div>
+ <p style="font-size:11px;color:var(--gris)">Se destildan las últimas cuotas tildadas y su plata vuelve a la caja. Para tildar más cuotas, usá "Tildar cuota".</p>
+ <div class="btn-row" style="margin-top:14px"><button class="btn btn-secondary" onclick="document.getElementById('modal-corregir-cuotas').remove()">Cancelar</button><button class="btn btn-primary" onclick="aplicarCorregirCuotas(${id})">Corregir</button></div>
+ </div>`;
+ document.body.appendChild(overlay);
+ overlay.addEventListener('click',e=>{if(e.target===overlay)overlay.remove();});
+}
+function aplicarCorregirCuotas(id){
+ const lista=getPagosFijos();
+ const p=lista.find(x=>x.id===id);
+ if(!p)return;
+ const pagos=p.pagos||[];
+ const n=pagos.length;
+ const real=parseInt(document.getElementById('mcc-cant')?.value);
+ if(isNaN(real)||real<0){alert('Poné cuántas cuotas pagaste (0 o más).');return;}
+ if(real>=n){alert(real===n?'No cambia nada: ya hay '+n+' tildadas.':'Para tildar más cuotas usá "Tildar cuota".');return;}
+ const quitar=n-real;
+ if(!confirm('Se van a destildar '+quitar+' cuota'+(quitar>1?'s':'')+' y su plata vuelve a la caja. ¿Seguimos?'))return;
+ const orden=pagos.slice().sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||'')||b.id-a.id).slice(0,quitar);
+ orden.forEach(pago=>{
+  if(pago.movimientoId){limpiarGastoSincronizadoDe(pago.movimientoId);revertirMovimientoEgreso(pago.movimientoId);}
+  const i=p.pagos.findIndex(x=>x.id===pago.id);if(i>=0)p.pagos.splice(i,1);
+ });
+ const pagadoTotal=p.pagos.reduce((s,x)=>s+(x.monto||0),0);
+ p.estado=pagadoTotal>=(p.monto||0)&&pagadoTotal>0?'Pagado':'Pendiente';
+ DB.set('pagos_fijos',lista);
+ document.getElementById('modal-corregir-cuotas')?.remove();
  renderFinanzas();
 }
 function eliminarPagoParcial(id,pagoId){
