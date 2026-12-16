@@ -4040,6 +4040,11 @@ function skcBajarSct(k){
  const url=URL.createObjectURL(new Blob([txt],{type:'application/octet-stream'}));
  const a=document.createElement('a');a.href=url;a.download=nom+'.sct';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
+function skcM2(g){let a=0;Object.values(g).forEach(L=>L.forEach(p=>{a+=p.largo*p.ancho*p.cant/1e6;}));return a;}
+function skcDespCalc(){
+ const d=parseFloat(String(document.getElementById('skc-desp')?.value||'').replace(',','.'))||0,a=skcM2(window._skcG||{});
+ const el=document.getElementById('skc-desp-pct');if(el)el.textContent=(d>0&&a>0)?(Math.round(d/a*1000)/10)+' %':'—';
+}
 function skcTexto(piezas){return piezas.map(p=>[p.largo,p.ancho,p.cant,p.nombre].join('\t')).join('\n');}
 function skcCSV(ot,g){
  const f=[['Material','Largo (mm)','Ancho (mm)','Cantidad','Nombre']];
@@ -4061,6 +4066,10 @@ function abrirListaSketchCut(otId){
    <table style="width:100%;font-size:12px;border-collapse:collapse;margin-top:6px"><tr style="background:var(--crema2,#eee)"><th style="text-align:right;padding:4px">Largo</th><th style="text-align:right;padding:4px">Ancho</th><th style="text-align:right;padding:4px">Cant.</th><th style="text-align:left;padding:4px">Nombre</th></tr>
    ${L.map(p=>`<tr style="border-bottom:1px solid var(--crema2,#eee)"><td style="text-align:right;padding:4px">${p.largo}</td><td style="text-align:right;padding:4px">${p.ancho}</td><td style="text-align:right;padding:4px">${p.cant}</td><td style="padding:4px">${gastoEsc(p.nombre)}</td></tr>`).join('')}</table>
    <div class="btn-row" style="margin-top:6px"><button class="btn btn-primary" onclick="skcBajarSct(${k})">⬇ Archivo SketchCut (.sct)</button><button class="btn btn-secondary" onclick="skcCopiar(${k})">Copiar lista</button></div></div>`;}).join('')}
+  <div class="form-card" style="margin:0 0 12px;padding:10px 12px"><b style="font-size:13px">Desperdicio para el presupuesto</b>
+   <p style="font-size:11px;color:var(--gris);margin:4px 0 8px">Las piezas suman <b>${skcM2(r.g).toFixed(3)} m²</b>. En SketchCut, en "Resultados", copiá "Superficie de desperdicio" (sq.m.) y ponelo acá.</p>
+   <div style="display:flex;gap:8px;align-items:center"><input type="number" id="skc-desp" step="0.001" placeholder="Desperdicio m²" oninput="skcDespCalc()" style="flex:1"><b id="skc-desp-pct" style="min-width:90px;text-align:right">—</b></div>
+   <div style="font-size:11px;color:var(--gris);margin-top:6px">Cargá ese % en "Desperdicio de corte" del costeo del presupuesto.</div></div>
   ${r.omit.length?`<div style="font-size:12px;color:var(--naranja);margin-bottom:10px">No se incluyeron:<br>${r.omit.map(gastoEsc).join('<br>')}</div>`:''}
   <div class="btn-row"><button class="btn btn-secondary" onclick="document.getElementById('modal-skc').remove()">Cerrar</button><button class="btn btn-primary" onclick="skcBajarCSV()">Bajar CSV</button></div></div>`;
  document.body.appendChild(o);o.addEventListener('click',e=>{if(e.target===o)o.remove();});
@@ -4359,6 +4368,7 @@ function buildFormPresup(num,item){
     </div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px"><button class="add-row-btn" style="margin-top:0" onclick="agregarFilaCosteoMaterial()">＋ Agregar insumo</button><button class="add-row-btn" style="margin-top:0" onclick="abrirModalPintura()">🎨 Calcular pintura</button></div>
+    <div class="form-row" style="margin-top:10px"><label>Desperdicio de corte sobre las piezas (%)</label><input type="number" id="ct-desp" step="0.1" min="0" placeholder="Ej: 5,8 (lo calcula SketchCut)" oninput="recalcularCosteoPresup()"><div style="font-size:10px;color:var(--gris);margin-top:3px">Se suma al costo de las piezas del despiece. En la OT: 📐 Lista para SketchCut te ayuda a calcularlo.</div></div>
     <div class="form-row" style="margin-top:10px"><label>Margen de ganancia sobre este producto (%)</label><input type="number" id="ct-margen" step="1" placeholder="Ej: 30" oninput="recalcularCosteoPresup()"></div>
     <div id="ct-resumen" style="margin-top:10px"></div>
     <div id="ct-stock-aviso" style="margin-top:10px"></div>
@@ -4790,7 +4800,10 @@ function recalcularCosteoPresup(){
  });
  const despiece=leerDespiece();
  const materiales=leerCosteoMateriales();
- const costoDespiece=despiece.reduce((s,d)=>s+d.subtotal,0);
+ const costoDespiecePiezas=despiece.reduce((s,d)=>s+d.subtotal,0);
+ const despPct=Math.max(0,parseFloat(String(document.getElementById('ct-desp')?.value||'').replace(',','.'))||0);
+ const costoDesperdicio=costoDespiecePiezas*despPct/100;
+ const costoDespiece=costoDespiecePiezas+costoDesperdicio;
  const costoMateriales=costoDespiece+materiales.reduce((s,m)=>s+m.subtotal,0);
  const horas=parseFloat(document.getElementById('fp-horas-est')?.value)||0;
  const cfg=getCosteoCfg();
@@ -4802,6 +4815,7 @@ function recalcularCosteoPresup(){
  const resumen=document.getElementById('ct-resumen');
  if(resumen){
  resumen.innerHTML=`<div class="res-row"><span class="rl">Costo materiales (despiece + insumos)</span><span class="rv">${fmt(costoMateriales)}</span></div>
+ ${costoDesperdicio>0?`<div class="res-row"><span class="rl" style="font-size:11px">incluye desperdicio de corte (${despPct}%)</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(costoDesperdicio)}</span></div>`:''}
  <div class="res-row"><span class="rl" style="font-size:11px">Materiales con IVA 21% (referencia)</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(costoMateriales*1.21)}</span></div>
  <div class="res-row"><span class="rl">Costo mano de obra (${horas}h × ${fmt(cfg.costoHoraManoObra||0)})</span><span class="rv">${fmt(costoManoObra)}</span></div>
  <div class="res-row"><span class="rl">Costo directo</span><span class="rv">${fmt(costoDirecto)}</span></div>
@@ -4817,7 +4831,7 @@ function recalcularCosteoPresup(){
   const faltan=faltantesStockCosteo(despiece,materiales);
   aviso.innerHTML=faltan.length?`<div class="item-card" style="border-left-color:var(--naranja);padding:10px 12px"><div class="item-nombre" style="font-size:12px">⚠️ Puede faltar stock</div>${faltan.map(f=>`<div style="font-size:11px;color:var(--gris);margin-top:3px">${gastoEsc(f.nombre)}: necesitás ${Math.round(f.necesario*100)/100} ${f.unidad}, hay ${Math.round(f.stock*100)/100}</div>`).join('')}</div>`:'';
  }
- return{despiece,materiales,costoMateriales,horasManoObra:horas,costoManoObra,costoDirecto,tasaFijaAplicada:cfg.tasaFija,costoTotal,margen:margenPct,precioSugerido};
+ return{despiece,materiales,costoMateriales,desperdicioPct:despPct,costoDesperdicio,horasManoObra:horas,costoManoObra,costoDirecto,tasaFijaAplicada:cfg.tasaFija,costoTotal,margen:margenPct,precioSugerido};
 }
 function renderCosteoExistente(costeo){
  if(!costeo)return;
@@ -4825,6 +4839,8 @@ function renderCosteoExistente(costeo){
  (costeo.materiales||[]).forEach(m=>agregarFilaCosteoMaterial(m));
  const inpMargen=document.getElementById('ct-margen');
  if(inpMargen&&costeo.margen)inpMargen.value=costeo.margen;
+ const inpDesp=document.getElementById('ct-desp');
+ if(inpDesp&&costeo.desperdicioPct)inpDesp.value=costeo.desperdicioPct;
  recalcularCosteoPresup();
 }
 
