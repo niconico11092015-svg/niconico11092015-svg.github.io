@@ -566,7 +566,7 @@ const _cache = {};
 
 
 // Sincronización en tiempo real — escucha cambios de Firebase
-const CLAVES_SYNC = ['presupuestos','cuentas','ordenes','pedidos','empleados_horas','proveedores','cat_materiales','cat_piezas','cat_herrajes','movimientos','pagos_fijos','finanzas_config','produccion_config','papelera','contadores','clientes','costeo_config','materiales','fondos_config','personal','agenda_notas','gastos','ventas','productos','ahorro_usd','combos','disenos'];
+const CLAVES_SYNC = ['presupuestos','cuentas','ordenes','pedidos','empleados_horas','proveedores','cat_materiales','cat_piezas','cat_herrajes','movimientos','pagos_fijos','finanzas_config','produccion_config','papelera','contadores','clientes','costeo_config','materiales','fondos_config','personal','agenda_notas','gastos','ventas','productos','reventa','ahorro_usd','combos','disenos'];
 
 
 // ══ OFFLINE / COLA DE CAMBIOS PENDIENTES ══
@@ -658,7 +658,7 @@ function refrescarPantallaPorClave(k){
   if(pantalla==='finanzas')renderFinanzas();
   if(pantalla==='gastos'&&k==='gastos')renderGastos();
   if(pantalla==='ventas'&&k==='ventas')renderVentas();
-  if(pantalla==='precios'&&['productos','materiales','costeo_config','combos'].includes(k))renderPrecios();
+  if(pantalla==='precios'&&['productos','reventa','materiales','costeo_config','combos'].includes(k))renderPrecios();
  }catch(e){}
 }
 function mostrarToastSync(msg){
@@ -1446,6 +1446,75 @@ function mvCalcArea(){
  if(!mat){prev.textContent='';return;}
  prev.innerHTML=area>0?`Se van a descontar <b>${Math.round(area*1000)/1000} m²</b> de ${gastoEsc(mat.descripcion)} (stock actual: ${mat.stock||0} ${mat.unidad||'u.'})`:'Completá largo, ancho y cantidad.';
 }
+// ══ MUEBLES DE REVENTA (los que compro hechos y vendo): costo + envío + ganancia → precio de venta ══
+function getReventa(){return DB.get('reventa')||[];}
+function getProdTodos(){return getProductos().concat(getReventa());}
+function guardarProdTodos(lista){
+ DB.set('productos',lista.filter(p=>!p.esReventa));
+ DB.set('reventa',lista.filter(p=>p.esReventa));
+}
+// Precio = costo con envío / (1 − margen%). El margen es sobre el precio de venta, igual que en la lista de precios.
+function reventaCalc(r){
+ const cfg=getCosteoCfg(),costo=parseFloat(r.costo)||0,envio=parseFloat(r.envio)||0,cE=costo+envio;
+ const m=(parseFloat(r.margenPct)>0)?parseFloat(r.margenPct):(cfg.margenReventa||30);
+ const sug=(cE>0&&m<100)?Math.ceil(cE/(1-m/100)/100)*100:0;
+ const precio=(parseFloat(r.precioFijo)>0)?parseFloat(r.precioFijo):sug;
+ const gan=precio-cE;
+ return{costoEnvio:cE,margen:m,sugerido:sug,precio,ganancia:gan,margenReal:precio>0?gan/precio*100:0};
+}
+function reventaHtml(){
+ const q=(document.getElementById('buscar-precios')?.value||'').trim().toLowerCase();
+ let L=getReventa().filter(r=>r.activo!==false);
+ if(q)L=L.filter(r=>((r.nombre||'')+' '+(r.proveedor||'')).toLowerCase().includes(q));
+ L.sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+ let h=`<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-primary" onclick="abrirModalReventa(null)">＋ Mueble de reventa</button></div>`;
+ if(!L.length)return h+`<div class="empty-state"><div class="e-ico">🛒</div><p>Todavía no cargaste muebles de reventa.<br>Cargá lo que te sale cada uno, el envío y la ganancia, y la app calcula el precio.</p></div>`;
+ return h+`<div class="lista">${L.map(r=>{const c=reventaCalc(r),st=prodStock(r);
+  return `<div class="item-card" style="border-left-color:var(--azul,#1565c0)" onclick="abrirModalReventa(${r.id})">
+   <div class="item-top"><span class="item-codigo">🛒 ${gastoEsc(r.proveedor||'Reventa')}</span><span class="item-fecha">costo c/envío ${fmt(c.costoEnvio)}</span></div>
+   <div class="item-nombre">${gastoEsc(r.nombre)}${st>0?` <span class="item-badge badge-ok">📦 ${st}</span>`:''}</div>
+   <div class="item-desc">Precio <b>${fmt(c.precio)}</b> · ganancia ${fmt(c.ganancia)} (${Math.round(c.margenReal)}%)</div></div>`;}).join('')}</div>`;
+}
+function abrirModalReventa(id){
+ const r=id?getReventa().find(x=>x.id===id):null;if(id&&!r)return;
+ const d=r||{nombre:'',proveedor:'',costo:'',envio:'',margenPct:'',precioFijo:''};
+ document.getElementById('modal-reventa')?.remove();
+ const o=document.createElement('div');o.className='modal-overlay';o.id='modal-reventa';
+ o.innerHTML=`<div class="modal-box" style="max-height:90vh;overflow-y:auto"><h3>${r?'🛒 Mueble de reventa':'🛒 Nuevo mueble de reventa'}</h3>
+  <div class="form-row"><label>Mueble</label><input type="text" id="rv-nombre" value="${gastoEsc(d.nombre)}" placeholder="Ej: Silla Tulip blanca"></div>
+  <div class="form-row"><label>Proveedor</label><input type="text" id="rv-prov" value="${gastoEsc(d.proveedor||'')}" placeholder="Ej: Mercado Libre, fábrica..."></div>
+  <div class="form-grid"><div class="form-row"><label>Lo que me sale ($ c/u)</label><input type="number" id="rv-costo" step="0.01" value="${d.costo||''}" oninput="rvCalc()"></div>
+   <div class="form-row"><label>Envío ($ por unidad)</label><input type="number" id="rv-envio" step="0.01" value="${d.envio||''}" oninput="rvCalc()"></div></div>
+  <div class="form-grid"><div class="form-row"><label>Ganancia (% del precio)</label><input type="number" id="rv-margen" step="0.1" value="${d.margenPct||''}" placeholder="${getCosteoCfg().margenReventa||30}" oninput="rvCalc()"></div>
+   <div class="form-row"><label>Precio final (opcional)</label><input type="number" id="rv-fijo" step="1" value="${d.precioFijo||''}" placeholder="el sugerido" oninput="rvCalc()"></div></div>
+  <div id="rv-res" style="margin:8px 0 12px"></div>
+  ${r?prodStockCardHtml(r).replace('📦 Stock terminado','📦 Stock').replace('➕ Se fabricó','➕ Compré / llegó'):'<p style="font-size:11px;color:var(--gris)">Guardalo y después cargá el stock que tenés.</p>'}
+  <div class="btn-row" style="margin-top:12px">${r?`<button class="btn btn-danger" onclick="eliminarReventa(${r.id})">🗑</button>`:''}<button class="btn btn-secondary" onclick="document.getElementById('modal-reventa').remove()">Cancelar</button><button class="btn btn-primary" onclick="guardarReventa(${r?r.id:'null'})">Guardar</button></div></div>`;
+ document.body.appendChild(o);o.addEventListener('click',e=>{if(e.target===o)o.remove();});rvCalc();
+}
+function rvLeer(){const v=k=>document.getElementById(k)?.value;return{costo:parseFloat(v('rv-costo'))||0,envio:parseFloat(v('rv-envio'))||0,margenPct:parseFloat(v('rv-margen'))||0,precioFijo:parseFloat(v('rv-fijo'))||0};}
+function rvCalc(){
+ const c=reventaCalc(rvLeer()),el=document.getElementById('rv-res');if(!el)return;
+ el.innerHTML=c.costoEnvio>0?`<div style="background:var(--crema);border-radius:10px;padding:10px 12px;font-size:13px">
+  <div style="display:flex;justify-content:space-between"><span>Costo con envío</span><b>${fmt(c.costoEnvio)}</b></div>
+  <div style="display:flex;justify-content:space-between"><span>Precio de venta${parseFloat(document.getElementById('rv-fijo')?.value)>0?'':' (sugerido)'}</span><b style="color:var(--verde2)">${fmt(c.precio)}</b></div>
+  <div style="display:flex;justify-content:space-between"><span>Ganancia por unidad</span><b>${fmt(c.ganancia)} (${Math.round(c.margenReal)}%)</b></div></div>`:'';
+}
+function guardarReventa(id){
+ const nombre=(document.getElementById('rv-nombre')?.value||'').trim();
+ if(!nombre){alert('Poné el nombre del mueble');return;}
+ const x=rvLeer();if(!(x.costo>0)){alert('Poné lo que te sale (el costo)');return;}
+ const lista=getReventa(),prev=id?lista.find(r=>r.id===id):null;
+ const r=prev?{...prev}:{id:DB.nuevoId(),origen:'app',createdAt:Date.now(),activo:true};
+ Object.assign(r,{esReventa:true,nombre,proveedor:(document.getElementById('rv-prov')?.value||'').trim(),costo:x.costo,envio:x.envio,updatedAt:Date.now()});
+ if(x.margenPct>0)r.margenPct=x.margenPct;else delete r.margenPct;
+ if(x.precioFijo>0)r.precioFijo=x.precioFijo;else delete r.precioFijo;
+ const i=prev?lista.findIndex(z=>z.id===id):-1;if(i>=0)lista[i]=r;else lista.push(r);
+ DB.set('reventa',lista);document.getElementById('modal-reventa')?.remove();
+ if(pantalla==='precios')renderPrecios();
+}
+function eliminarReventa(id){document.getElementById('modal-reventa')?.remove();eliminarItem('reventa',id);if(pantalla==='precios')renderPrecios();}
+
 // ══ STOCK DE MUEBLES TERMINADOS (los de la Lista de precios) ══
 // Cada vez que se fabrica un mueble estándar se carga un "lote" (cuántos y qué día). Al vender, se descuenta del lote
 // más viejo primero y queda anotado cuántos días pasaron desde que se fabricó hasta que se vendió.
@@ -1471,10 +1540,10 @@ function prodDevolver(p,usados){
 }
 function revertirStockProductoVenta(v){
  if(!v||!v.productoId||!(v.stockUsado||[]).length)return;
- const lista=getProductos(),p=lista.find(x=>x.id===v.productoId);
+ const lista=getProdTodos(),p=lista.find(x=>x.id===v.productoId);
  if(!p)return;
  prodDevolver(p,v.stockUsado);p.updatedAt=Date.now();
- DB.set('productos',lista);
+ guardarProdTodos(lista);
 }
 // ventas que salieron del stock de un producto → {unidades, dias promedio, mín, máx}
 function prodRotacion(prodId){
@@ -1483,6 +1552,7 @@ function prodRotacion(prodId){
  return{unidades:u,prom:u>0?Math.round(sumD/u):null,min,max};
 }
 function precioMinProducto(p){
+ if(p.esReventa)return reventaCalc(p).precio;
  if(p.vigente&&p.vigente.min>0)return p.vigente.min;
  try{return calcProducto(p,getCosteoCfg(),materialesIndice()).min||0;}catch(e){return 0;}
 }
@@ -1494,8 +1564,8 @@ function mvSugerirProducto(){
  const bx=document.getElementById('mv-prod-box');if(bx)bx.style.display='none';
  mvCerrarSugProd();
  const q=(inp.value||'').toLowerCase().trim();
- let lista=getProductos().filter(p=>p.activo!==false&&p.enLista);
- if(!lista.length)lista=getProductos().filter(p=>p.activo!==false);
+ let lista=getProdTodos().filter(p=>p.activo!==false&&(p.enLista||p.esReventa));
+ if(!lista.length)lista=getProdTodos().filter(p=>p.activo!==false);
  if(q)lista=lista.filter(p=>((p.nombre||'')+' '+(p.codigo||'')).toLowerCase().includes(q));
  lista.sort((a,b)=>(prodStock(b)>0)-(prodStock(a)>0)||(a.nombre||'').localeCompare(b.nombre||''));
  if(!lista.length)return;
@@ -1505,16 +1575,17 @@ function mvSugerirProducto(){
  lista.forEach(p=>{
   const st=prodStock(p),o=document.createElement('div');
   o.style.cssText='padding:8px 10px;font-size:12px;cursor:pointer;border-bottom:1px solid #eee';
-  o.innerHTML=`<div style="font-weight:600;color:#333">${gastoEsc(p.nombre)}</div><div style="font-size:10px;color:#888">${fmt(precioMinProducto(p))}${st>0?` · <b style="color:#2e7d32">📦 ${st} en stock</b>`:' · sin stock cargado'}</div>`;
+  o.innerHTML=`<div style="font-weight:600;color:#333">${p.esReventa?'🛒 ':''}${gastoEsc(p.nombre)}</div><div style="font-size:10px;color:#888">${fmt(precioMinProducto(p))}${st>0?` · <b style="color:#2e7d32">📦 ${st} en stock</b>`:' · sin stock cargado'}</div>`;
   o.onmousedown=e=>{e.preventDefault();mvElegirProducto(p.id);};
   box.appendChild(o);
  });
  document.body.appendChild(box);
 }
 function mvElegirProducto(id){
- const p=getProductos().find(x=>x.id===id);if(!p)return;
+ const p=getProdTodos().find(x=>x.id===id);if(!p)return;
  const inp=document.getElementById('mv-desc');
  inp.value=p.nombre;inp.dataset.productoId=String(p.id);
+ const tp=document.getElementById('mv-tipo');if(tp)tp.value=p.esReventa?'reventa':'propio';
  const pr=document.getElementById('mv-precio');
  if(pr&&!(parseFloat(pr.value)>0)){pr.value=precioMinProducto(p)||'';}
  mvCerrarSugProd();ventaCalcTotal();mvProdInfo(true);
@@ -1522,7 +1593,7 @@ function mvElegirProducto(id){
 function mvProdInfo(nuevo){
  const inp=document.getElementById('mv-desc'),bx=document.getElementById('mv-prod-box');if(!inp||!bx)return;
  const id=inp.dataset.productoId?Number(inp.dataset.productoId):null;
- const p=id?getProductos().find(x=>x.id===id):null;
+ const p=id?getProdTodos().find(x=>x.id===id):null;
  if(!p){bx.style.display='none';return;}
  const chk=document.getElementById('mv-descprod');
  const idVenta=bx.dataset.ventaId?Number(bx.dataset.ventaId):null;
@@ -1548,7 +1619,7 @@ function prodStockCardHtml(p){
   <div class="btn-row" style="margin-top:10px"><button class="btn btn-primary" onclick="abrirModalLote(${p.id})">➕ Se fabricó</button><button class="btn btn-secondary" onclick="prodAjustarStock(${p.id})">✏️ Corregir cantidad</button></div></div>`;
 }
 function abrirModalLote(id){
- const p=getProductos().find(x=>x.id===id);if(!p)return;
+ const p=getProdTodos().find(x=>x.id===id);if(!p)return;
  const o=document.createElement('div');o.className='modal-overlay';o.id='modal-lote';
  o.innerHTML=`<div class="modal-box"><h3>📦 Se fabricó: ${gastoEsc(p.nombre)}</h3>
   <div class="form-row"><label>¿Cuántos?</label><input type="number" id="ml-cant" min="1" step="1" value="1"></div>
@@ -1560,14 +1631,14 @@ function abrirModalLote(id){
 function guardarLote(id){
  const cant=parseFloat(document.getElementById('ml-cant')?.value)||0,fecha=document.getElementById('ml-fecha')?.value;
  if(!(cant>0)||!fecha){alert('Poné cuántos y la fecha.');return;}
- const lista=getProductos(),p=lista.find(x=>x.id===id);if(!p)return;
+ const lista=getProdTodos(),p=lista.find(x=>x.id===id);if(!p)return;
  (p.lotes=p.lotes||[]).push({id:DB.nuevoId(),fecha,cant,resta:cant});p.updatedAt=Date.now();
- DB.set('productos',lista);document.getElementById('modal-lote')?.remove();
- if(pantalla==='producto')renderProducto();else renderPrecios();
+ guardarProdTodos(lista);document.getElementById('modal-lote')?.remove();
+ if(document.getElementById('modal-reventa')){abrirModalReventa(id);return;}if(pantalla==='producto')renderProducto();else renderPrecios();
 }
 // Corregir el total (ej: se rompió una, se contó mal): baja de los lotes más viejos o suma un lote de hoy. No cuenta como venta.
 function prodAjustarStock(id){
- const lista=getProductos(),p=lista.find(x=>x.id===id);if(!p)return;
+ const lista=getProdTodos(),p=lista.find(x=>x.id===id);if(!p)return;
  const r=prompt('¿Cuántos '+p.nombre+' hay ahora en el taller?',String(prodStock(p)));
  if(r===null)return;
  const n=parseFloat(String(r).replace(',','.'));
@@ -1575,18 +1646,18 @@ function prodAjustarStock(id){
  const act=prodStock(p);
  if(n>act)(p.lotes=p.lotes||[]).push({id:DB.nuevoId(),fecha:hoy(),cant:n-act,resta:n-act});
  else if(n<act)prodConsumir(p,act-n,hoy());
- p.updatedAt=Date.now();DB.set('productos',lista);
- if(pantalla==='producto')renderProducto();else renderPrecios();
+ p.updatedAt=Date.now();guardarProdTodos(lista);
+ if(document.getElementById('modal-reventa')){abrirModalReventa(id);return;}if(pantalla==='producto')renderProducto();else renderPrecios();
 }
 // Solapa "En stock" de la Lista de precios: qué hay terminado y cuánto tardan en venderse
 function stockTermHtml(){
- const prods=getProductos().filter(p=>p.activo!==false).map(p=>({p,st:prodStock(p),rot:prodRotacion(p.id)})).filter(x=>x.st>0||x.rot.unidades>0);
+ const prods=getProdTodos().filter(p=>p.activo!==false).map(p=>({p,st:prodStock(p),rot:prodRotacion(p.id)})).filter(x=>x.st>0||x.rot.unidades>0);
  if(!prods.length)return `<div class="empty-state"><div class="e-ico">📦</div><p>Todavía no cargaste muebles terminados.<br>Entrá a un producto y tocá "Se fabricó".</p></div>`;
  const tot=prods.reduce((s,x)=>s+x.st,0);
  prods.sort((a,b)=>b.st-a.st||(a.p.nombre||'').localeCompare(b.p.nombre||''));
  return `<div class="form-card"><h3>📦 Muebles terminados en el taller: ${tot}</h3>
   ${prods.map(({p,st,rot})=>{const viejo=(p.lotes||[]).filter(l=>l.resta>0).sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||''))[0];
-   return `<div style="padding:8px 0;border-bottom:1px solid var(--crema2);cursor:pointer" onclick="abrirProducto(${p.id})"><div style="display:flex;justify-content:space-between;font-size:13px"><b>${gastoEsc(p.nombre)}</b><span>${st>0?`<b style="color:var(--verde)">${st}</b> en stock`:'sin stock'}</span></div>
+   return `<div style="padding:8px 0;border-bottom:1px solid var(--crema2);cursor:pointer" onclick="${p.esReventa?'abrirModalReventa':'abrirProducto'}(${p.id})"><div style="display:flex;justify-content:space-between;font-size:13px"><b>${p.esReventa?'🛒 ':''}${gastoEsc(p.nombre)}</b><span>${st>0?`<b style="color:var(--verde)">${st}</b> en stock`:'sin stock'}</span></div>
     <div style="font-size:11px;color:var(--gris)">${viejo?`El más viejo hace ${prodDias(viejo.fecha,hoy())} días · `:''}${rot.unidades>0?`Se vendieron ${rot.unidades} desde stock, tardaron ${rot.prom} días en promedio`:'Sin ventas desde stock todavía'}</div></div>`;}).join('')}</div>`;
 }
 
@@ -1630,12 +1701,12 @@ function guardarVenta(id){
  {
   const inpD=document.getElementById('mv-desc'),prodId=inpD&&inpD.dataset.productoId?Number(inpD.dataset.productoId):null;
   const descProd=!!prodId&&!!document.getElementById('mv-descprod')?.checked;
-  const listaP=getProductos();let cambioP=false;
+  const listaP=getProdTodos();let cambioP=false;
   if(prev&&(prev.stockUsado||[]).length){const pp=listaP.find(x=>x.id===prev.productoId);if(pp){prodDevolver(pp,prev.stockUsado);pp.updatedAt=Date.now();cambioP=true;}}
   delete v.stockUsado;delete v.stockFaltante;
   if(prodId){v.productoId=prodId;const pp=listaP.find(x=>x.id===prodId);v.productoNombre=pp?pp.nombre:v.desc;}else{delete v.productoId;delete v.productoNombre;}
   if(descProd){const pp=listaP.find(x=>x.id===prodId);if(pp){const r=prodConsumir(pp,cant||1,fecha);pp.updatedAt=Date.now();cambioP=true;if(r.usados.length)v.stockUsado=r.usados;if(r.faltante>0){v.stockFaltante=r.faltante;alert('Había menos stock del que vendiste: se descontaron '+(cant-r.faltante)+' y '+r.faltante+' se toman como a pedido.');}}}
-  if(cambioP)DB.set('productos',listaP);
+  if(cambioP)guardarProdTodos(listaP);
  }
  if(descStock){
   const largo=parseFloat(val('mv-largo'))||0,ancho=parseFloat(val('mv-ancho'))||0,unidad=val('mv-unidad')||'cm',cantPiezas=parseFloat(val('mv-cantpiezas'))||0;
@@ -1954,8 +2025,8 @@ function renderPrecios(){
  if(!cfg.costoHoraManoObra)html+=`<div class="item-card" style="border-left-color:var(--naranja);margin-bottom:12px"><div class="item-nombre">⚠️ Falta el costo de mano de obra por hora</div>
   <div class="item-desc" style="white-space:normal">Sin eso los costos no incluyen mano de obra. Tu planilla usaba $4.861 por hora.</div>
   <div class="btn-row" style="margin-top:8px"><button class="btn btn-primary" onclick="usarCostoHoraPlanilla()">Usar $4.861</button><button class="btn btn-secondary" onclick="abrirModalAjustesPrecios()">Otro valor</button></div></div>`;
- if(!todos.length){
-  html+=`<div class="empty-state"><div class="e-ico">💲</div><p>Todavía no hay productos.<br>Importá el catálogo de la planilla o creá uno con ＋.</p></div>
+ if(!todos.length&&!getReventa().length){
+  html+=`<div class="btn-row" style="margin-bottom:12px"><button class="btn btn-secondary" onclick="preciosSetFiltro('reventa')">🛒 Muebles de reventa</button></div><div class="empty-state"><div class="e-ico">💲</div><p>Todavía no hay productos.<br>Importá el catálogo de la planilla o creá uno con ＋.</p></div>
    <div class="btn-row"><label class="btn btn-azul" style="text-align:center;cursor:pointer;display:block">📥 Importar catálogo de la planilla<input type="file" accept=".json" style="display:none" onchange="importarCatalogoProductos(this)"></label></div>`;
   cont.innerHTML=html;return;
  }
@@ -1963,9 +2034,10 @@ function renderPrecios(){
   <div class="stat-card presup"><div class="s-num">${todos.length}</div><div class="s-label">Productos</div></div>
   <div class="stat-card ot" onclick="preciosSetFiltro('desactualizados')"><div class="s-num">${desact.length}</div><div class="s-label">Con precio desactualizado</div></div></div>
   <div class="btn-row" style="margin-bottom:12px"><button class="btn btn-secondary" onclick="abrirModalAjustesPrecios()">⚙️ Márgenes y tasas</button><button class="btn btn-primary" onclick="abrirFijarTodos()">📌 Fijar precios</button></div>`;
- const chips=[['todos','Todos'],['lista','En lista de precios'],['desactualizados','Desactualizados'],['faltantes','Sin precio de material'],['combos','🎁 Combos'],['stock','📦 En stock']];
+ const chips=[['todos','Todos'],['lista','En lista de precios'],['desactualizados','Desactualizados'],['faltantes','Sin precio de material'],['combos','🎁 Combos'],['stock','📦 En stock'],['reventa','🛒 Reventa']];
  html+=`<div style="display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:4px">${chips.map(c=>`<button class="presup-tab${preciosFiltro===c[0]?' active':''}" onclick="preciosSetFiltro('${c[0]}')">${c[1]}${c[0]==='faltantes'&&faltan.length?' ('+faltan.length+')':''}</button>`).join('')}</div>`;
  if(preciosFiltro==='combos'){html+=combosHtml();cont.innerHTML=html;return;}
+ if(preciosFiltro==='reventa'){html+=reventaHtml();cont.innerHTML=html;return;}
  if(preciosFiltro==='stock'){html+=stockTermHtml();cont.innerHTML=html;return;}
  let lista=todos.slice();
  if(preciosFiltro==='lista')lista=lista.filter(x=>x.p.enLista);
@@ -8159,7 +8231,7 @@ function calcRentabilidad(){
 // sirve para decidir CUÁNDO conviene ajustar la tasa, pero no se aplica automático al precio.
 function getCosteoCfg(){
  const arr=DB.get('costeo_config');
- const base={tasaFija:0.5,costoHoraManoObra:0,historial:[],margenMinorista:37,margenMayorista:20,margenCombo:30,recargo3Cuotas:29,recargo6Cuotas:44.5,iibbPct:0,cobroPct:0};
+ const base={margenReventa:30,tasaFija:0.5,costoHoraManoObra:0,historial:[],margenMinorista:37,margenMayorista:20,margenCombo:30,recargo3Cuotas:29,recargo6Cuotas:44.5,iibbPct:0,cobroPct:0};
  if(Array.isArray(arr)&&arr[0])return{...base,...arr[0]};
  return base;
 }
