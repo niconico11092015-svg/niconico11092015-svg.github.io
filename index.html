@@ -2969,7 +2969,7 @@ function agregarProductoAlPresupuesto(id,cant,precio,canal,cargarCosteo){
   else agregarFilaPresup({desc:p.nombre,cant,precio:pu});
   if(cargarCosteo){
    const rc=reventaCalc(p);
-   agregarFilaCosteoMaterial({materialId:null,descripcion:p.nombre,cantidad:cant,costoUnitario:Math.round(rc.costoEnvio*100)/100,proveedor:p.proveedor||'Reventa'});
+   agregarFilaCosteoMaterial({materialId:null,descripcion:p.nombre,cantidad:cant,costoUnitario:Math.round(rc.costoEnvio*100)/100,proveedor:p.proveedor||'Reventa',reventa:true});
    recalcularCosteoPresup();
   }
   return;
@@ -4840,6 +4840,7 @@ function agregarFilaCosteoMaterial(data){
  div.style.cssText='display:grid;grid-template-columns:100px 180px 80px 55px 80px 110px 85px 130px 30px;gap:6px;align-items:center;margin-bottom:6px';
  if(d.proveedor)div.dataset.proveedor=d.proveedor;
  if(d.materialId!=null)div.dataset.materialId=d.materialId;
+ if(d.reventa)div.dataset.reventa='1';
  div.innerHTML=`<input type="text" class="cti-pieza" placeholder="Ej: Travesaño" value="${(d.pieza||'').replace(/"/g,'&quot;')}">
     <input type="text" class="cti-nombre" placeholder="Buscar material..." value="${(d.descripcion||'').replace(/"/g,'&quot;')}" oninput="mostrarSugerenciasCosteo(${i});actualizarCostoDesdeMaterial(${i})" onfocus="mostrarSugerenciasCosteo(${i})" onblur="setTimeout(cerrarSugerenciasBox,150)">
     <input type="text" class="cti-medida" placeholder="Ej: 2,40 m" value="${(d.medida||'').replace(/"/g,'&quot;')}">
@@ -4880,7 +4881,7 @@ function leerCosteoMateriales(){
  const costoUnitario=parseFloat(r.querySelector('.cti-costo')?.value)||0;
  const pieza=(r.querySelector('.cti-pieza')?.value||'').trim(),medida=(r.querySelector('.cti-medida')?.value||'').trim(),obs=(r.querySelector('.cti-obs')?.value||'').trim();
  if(!descripcion&&!cantidad&&!costoUnitario&&!pieza&&!obs)return;
- filas.push({materialId:r.dataset.materialId?parseInt(r.dataset.materialId):null,pieza,medida,obs,descripcion,cantidad,costoUnitario,proveedor:r.dataset.proveedor||'',subtotal:cantidad*costoUnitario});
+ filas.push({materialId:r.dataset.materialId?parseInt(r.dataset.materialId):null,pieza,medida,obs,descripcion,cantidad,costoUnitario,proveedor:r.dataset.proveedor||'',reventa:r.dataset.reventa==='1',subtotal:cantidad*costoUnitario});
  });
  return filas;
 }
@@ -4931,7 +4932,9 @@ function recalcularCosteoPresup(){
  const cfg=getCosteoCfg();
  const costoManoObra=horas*(cfg.costoHoraManoObra||0);
  const costoDirecto=costoMateriales+costoManoObra;
- const costoTotal=costoDirecto*(1+(cfg.tasaFija||0));
+ // Lo que se compra hecho para revender no pasa por el taller: no lleva tasa fija (gastos fijos / mano de obra del taller)
+ const costoReventa=materiales.filter(m=>m.reventa).reduce((s,m)=>s+m.subtotal,0);
+ const costoTotal=(costoDirecto-costoReventa)*(1+(cfg.tasaFija||0))+costoReventa;
  const margenPct=parseFloat(document.getElementById('ct-margen')?.value)||0;
  const precioSugerido=(margenPct>0&&margenPct<100)?costoTotal/(1-margenPct/100):costoTotal;
  const resumen=document.getElementById('ct-resumen');
@@ -4941,7 +4944,7 @@ function recalcularCosteoPresup(){
  <div class="res-row"><span class="rl" style="font-size:11px">Materiales con IVA 21% (referencia)</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(costoMateriales*1.21)}</span></div>
  <div class="res-row"><span class="rl">Costo mano de obra (${horas}h × ${fmt(cfg.costoHoraManoObra||0)})</span><span class="rv">${fmt(costoManoObra)}</span></div>
  <div class="res-row"><span class="rl">Costo directo</span><span class="rv">${fmt(costoDirecto)}</span></div>
- <div class="res-row"><span class="rl">+ Tasa fija (${(cfg.tasaFija*100).toFixed(0)}%)</span><span class="rv">${fmt(costoTotal-costoDirecto)}</span></div>
+ <div class="res-row"><span class="rl">+ Tasa fija (${(cfg.tasaFija*100).toFixed(0)}%)${costoReventa>0?' · no se aplica a la reventa':''}</span><span class="rv">${fmt(costoTotal-costoDirecto)}</span></div>
  <div class="res-row" style="font-weight:700"><span class="rl">Costo total</span><span class="rv">${fmt(costoTotal)}</span></div>
  <div class="res-row" style="font-weight:700;color:var(--verde2)"><span class="rl">Precio sugerido${margenPct?` (margen ${margenPct}%)`:' (sin margen cargado)'}</span><span class="rv">${fmt(precioSugerido)}</span></div>
  ${!cfg.costoHoraManoObra?'<p style="font-size:11px;color:var(--naranja);margin-top:6px">⚠️ Todavía no configuraste el costo de mano de obra por hora (Finanzas → Rentabilidad).</p>':''}<div id="ct-ganancia"></div>`;
@@ -4953,7 +4956,7 @@ function recalcularCosteoPresup(){
   const faltan=faltantesStockCosteo(despiece,materiales);
   aviso.innerHTML=faltan.length?`<div class="item-card" style="border-left-color:var(--naranja);padding:10px 12px"><div class="item-nombre" style="font-size:12px">⚠️ Puede faltar stock</div>${faltan.map(f=>`<div style="font-size:11px;color:var(--gris);margin-top:3px">${gastoEsc(f.nombre)}: necesitás ${Math.round(f.necesario*100)/100} ${f.unidad}, hay ${Math.round(f.stock*100)/100}</div>`).join('')}</div>`:'';
  }
- return{despiece,materiales,costoMateriales,desperdicioPct:despPct,costoDesperdicio,horasManoObra:horas,costoManoObra,costoDirecto,tasaFijaAplicada:cfg.tasaFija,costoTotal,margen:margenPct,precioSugerido};
+ return{despiece,materiales,costoMateriales,costoReventa,desperdicioPct:despPct,costoDesperdicio,horasManoObra:horas,costoManoObra,costoDirecto,tasaFijaAplicada:cfg.tasaFija,costoTotal,margen:margenPct,precioSugerido};
 }
 function renderCosteoExistente(costeo){
  if(!costeo)return;
