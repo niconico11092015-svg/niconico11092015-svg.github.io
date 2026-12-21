@@ -4073,6 +4073,7 @@ function leerInstalacion(){
 }
 function instalacionCalc(){
  const g=i=>document.getElementById(i);if(!g('in-lugar'))return;
+ setTimeout(()=>{try{recalcularCosteoPresup();}catch(e){}},0);
  g('in-fuera').style.display=g('in-lugar').value==='fuera'?'':'none';
  const o={lugar:g('in-lugar').value,flete:g('in-flete').value,km:g('in-km').value,valorKm:g('in-valorkm').value,idaVuelta:g('in-ida').checked,horas:g('in-horas').value,valorHora:g('in-valorhora').value,imprev:g('in-imprev').value};
  const c=calcInstalacion(o);
@@ -4105,15 +4106,17 @@ function gananciaPresup(p){
  const c=p&&p.costeo;if(!c||!(c.costoTotal>0))return null;
  const precio=parseFloat(p.total)||0;if(!(precio>0))return null;
  const cf=getCosteoCfg(),imp=precio*((cf.iibbPct||0)+(cf.cobroPct||0))/100;
- const directo=c.costoDirecto||0,fijos=Math.max(0,c.costoTotal-directo),neto=precio-c.costoTotal-imp;
- return{precio,mat:c.costoMateriales||0,mo:c.costoManoObra||0,directo,fijos,imp,costoTotal:c.costoTotal,bruta:precio-directo-imp,neto,margen:neto/precio*100,markup:c.costoTotal>0?precio/c.costoTotal:0};
+ // Lo que cuesta llevarlo e instalarlo (flete + km + horas de instalación) también es costo real. El "margen por imprevistos" no: queda como ganancia.
+ const inst=(!p.retiraFabrica&&p.instalacion)?calcInstalacion(p.instalacion).sub:0;
+ const directo=(c.costoDirecto||0)+inst,costoTotal=c.costoTotal+inst,fijos=Math.max(0,c.costoTotal-(c.costoDirecto||0)),neto=precio-costoTotal-imp;
+ return{precio,mat:c.costoMateriales||0,mo:c.costoManoObra||0,directo,fijos,imp,inst,costoTotal,bruta:precio-directo-imp,neto,margen:neto/precio*100,markup:costoTotal>0?precio/costoTotal:0};
 }
 function gananciaPresupHtml(g){
  if(!g)return'';
  const col=g.neto>=0?'var(--verde2)':'var(--rojo)';
  return`<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--crema3,#ddd)">
  <div class="res-row"><span class="rl">Precio al cliente</span><span class="rv">${fmt(g.precio)}</span></div>
- <div class="res-row"><span class="rl">− Costo total (materiales + mano de obra + fijos)</span><span class="rv" style="color:var(--rojo)">-${fmt(g.costoTotal)}</span></div>
+ <div class="res-row"><span class="rl">− Costo total (materiales + mano de obra + fijos${g.inst>0?' + instalación y flete':''})</span><span class="rv" style="color:var(--rojo)">-${fmt(g.costoTotal)}</span></div>
  ${g.imp>0?`<div class="res-row"><span class="rl">− Ingresos Brutos y costo de cobro</span><span class="rv" style="color:var(--rojo)">-${fmt(g.imp)}</span></div>`:''}
  <div class="res-row" style="font-weight:700"><span class="rl">Ganancia real estimada · ${g.margen.toFixed(0)}% del precio</span><span class="rv" style="color:${col}">${fmt(g.neto)}</span></div>
  <div class="res-row"><span class="rl" style="font-size:11px">Ganancia antes de costos fijos</span><span class="rv" style="font-size:12px;font-weight:400">${fmt(g.bruta)}</span></div>
@@ -4151,12 +4154,19 @@ function skcSct(piezas,o){
  L.push('<USnips>0','<NSnips>0','8','15','4','');
  return L.join('\n');
 }
+// Tablero de cada material: lo último que usaste para ese material; si es nuevo, se supone según el nombre (tabla de 1" x 6" de 3,05 m, o placa de 3000x1200)
+function skcTableroMat(m){
+ let g={};try{g=JSON.parse(localStorage.getItem('mc_skc_mat')||'{}');}catch(e){}
+ if(g[m])return g[m];
+ if(/1\s*(x|×)\s*6|1\s*"|1\s*pulg|tabla/i.test(m)&&!/mdf|melamin|placa|18\s*mm/i.test(m))return{W:3050,H:150};
+ const c=skcCfg();return{W:c.W,H:c.H};
+}
 function skcCfg(){let c={};try{c=JSON.parse(localStorage.getItem('mc_skc_cfg')||'{}');}catch(e){}return{W:+c.W||3000,H:+c.H||1200,K:c.K==null||c.K===''?4:+c.K};}
 function skcBajarSct(k){
  const ot=DB.get('ordenes').find(o=>o.id===window._skcOT);if(!ot)return;
  const m=Object.keys(window._skcG)[k];
- const W=parseFloat(document.getElementById('skc-w')?.value)||3000,H=parseFloat(document.getElementById('skc-h')?.value)||1200,K=parseFloat(document.getElementById('skc-k')?.value);
- try{localStorage.setItem('mc_skc_cfg',JSON.stringify({W,H,K:isNaN(K)?4:K}));}catch(e){}
+ const W=parseFloat(document.getElementById('skc-w-'+k)?.value)||3000,H=parseFloat(document.getElementById('skc-h-'+k)?.value)||1200,K=parseFloat(document.getElementById('skc-k')?.value);
+ try{let g={};try{g=JSON.parse(localStorage.getItem('mc_skc_mat')||'{}');}catch(e){}g[m]={W,H};localStorage.setItem('mc_skc_mat',JSON.stringify(g));localStorage.setItem('mc_skc_cfg',JSON.stringify({W:skcCfg().W,H:skcCfg().H,K:isNaN(K)?4:K}));}catch(e){}
  const txt=skcSct(window._skcG[m],{largoTablero:W,anchoTablero:H,sierra:isNaN(K)?4:K});
  const nom=('OT'+(ot.num||ot.id)+' '+m).replace(/[\\/:*?"<>|]+/g,'-').trim().slice(0,60);
  const url=URL.createObjectURL(new Blob([txt],{type:'application/octet-stream'}));
@@ -4182,9 +4192,9 @@ function abrirListaSketchCut(otId){
  const o=document.createElement('div');o.className='modal-overlay';o.id='modal-skc';
  o.innerHTML=`<div class="modal-box" style="max-height:88vh;overflow-y:auto"><h3>📐 Lista para SketchCut · OT ${gastoEsc(String(ot.num||''))}</h3>
   <p style="font-size:12px;color:var(--gris);margin-bottom:10px">Medidas en mm, largo siempre el lado mayor. Un archivo por material: pasalo a la carpeta de SketchCut del teléfono, abrilo y tocá el ícono de ladrillos en "Resultados" para calcular los cortes.</p>
-  <div class="form-grid" style="margin-bottom:12px"><div class="form-row"><label>Tablero largo (mm)</label><input type="number" id="skc-w" value="${skcCfg().W}"></div><div class="form-row"><label>Tablero ancho (mm)</label><input type="number" id="skc-h" value="${skcCfg().H}"></div></div>
   <div class="form-row" style="margin-bottom:12px"><label>Grosor de la sierra (mm)</label><input type="number" id="skc-k" step="0.1" value="${skcCfg().K}"></div>
   ${mats.map((m,k)=>{const L=r.g[m],tot=L.reduce((a,p)=>a+p.cant,0);return `<div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="font-size:13px">${gastoEsc(m)}</b><span style="font-size:11px;color:var(--gris)">${L.length} filas · ${tot} piezas</span></div>
+   <div class="form-grid" style="margin-top:6px"><div class="form-row"><label>Tablero largo (mm)</label><input type="number" id="skc-w-${k}" value="${skcTableroMat(m).W}"></div><div class="form-row"><label>Tablero ancho (mm)</label><input type="number" id="skc-h-${k}" value="${skcTableroMat(m).H}"></div></div>
    <table style="width:100%;font-size:12px;border-collapse:collapse;margin-top:6px"><tr style="background:var(--crema2,#eee)"><th style="text-align:right;padding:4px">Largo</th><th style="text-align:right;padding:4px">Ancho</th><th style="text-align:right;padding:4px">Cant.</th><th style="text-align:left;padding:4px">Nombre</th></tr>
    ${L.map(p=>`<tr style="border-bottom:1px solid var(--crema2,#eee)"><td style="text-align:right;padding:4px">${p.largo}</td><td style="text-align:right;padding:4px">${p.ancho}</td><td style="text-align:right;padding:4px">${p.cant}</td><td style="padding:4px">${gastoEsc(p.nombre)}</td></tr>`).join('')}</table>
    <div class="btn-row" style="margin-top:6px"><button class="btn btn-primary" onclick="skcBajarSct(${k})">⬇ Archivo SketchCut (.sct)</button><button class="btn btn-secondary" onclick="skcCopiar(${k})">Copiar lista</button></div></div>`;}).join('')}
@@ -4391,7 +4401,7 @@ function buildFormPresup(num,item){
     </div>
     <div class="form-row"><label>Domicilio</label><input type="text" id="fp-domicilio" value="${v('domicilio')}" placeholder="Calle y número..."></div>
     <label style="display:flex;align-items:center;gap:8px;margin-top:8px;cursor:pointer;background:var(--crema);border-radius:10px;padding:10px 12px">
-      <input type="checkbox" id="fp-retira-fabrica" ${item?.retiraFabrica?'checked':''} style="width:18px;height:18px">
+      <input type="checkbox" id="fp-retira-fabrica" ${item?.retiraFabrica?'checked':''} style="width:18px;height:18px" onchange="try{recalcularCosteoPresup()}catch(e){}">
       <span style="font-size:12px;color:var(--marron2)">📍 Retira de fábrica (Concarán) — no incluye flete</span>
     </label>
     <div class="nombre-archivo" id="fp-nombre-archivo"><span>Nombre del archivo:</span>PRE-${String(num).padStart(3,'0')}</div>
@@ -4731,7 +4741,7 @@ function gananciaFormPresup(){
  const box=document.getElementById('ct-ganancia'),u=window._ctUlt;if(!box)return;
  let t=0;document.querySelectorAll('#fp-items .tabla-fila').forEach(r=>{t+=(parseFloat(r.querySelector('.fpi-cant')?.value)||0)*(parseFloat(r.querySelector('.fpi-precio')?.value)||0);});
  if(!u||!(u.costoTotal>0)||!(t>0)){box.innerHTML=u&&u.costoTotal>0?'<p style="font-size:11px;color:var(--gris);margin-top:6px">Cargá los ítems con precio para ver la ganancia real estimada.</p>':'';return;}
- box.innerHTML=gananciaPresupHtml(gananciaPresup({total:t,costeo:{costoTotal:u.costoTotal,costoDirecto:u.costoDirecto,costoMateriales:u.costoMateriales,costoManoObra:u.costoManoObra}}));
+ box.innerHTML=gananciaPresupHtml(gananciaPresup({total:t,retiraFabrica:!!document.getElementById('fp-retira-fabrica')?.checked,instalacion:(typeof leerInstalacion==='function'?leerInstalacion():null),costeo:{costoTotal:u.costoTotal,costoDirecto:u.costoDirecto,costoMateriales:u.costoMateriales,costoManoObra:u.costoManoObra}}));
 }
 
 
