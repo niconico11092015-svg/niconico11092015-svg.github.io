@@ -1102,7 +1102,13 @@ function gastoRenderMaterialInfo(mat,marcado){
  box.innerHTML=`<div style="background:var(--crema2);border-radius:10px;padding:10px 12px;font-size:12px">
   Stock actual: <b>${mat.stock||0} ${mat.unidad||'u.'}</b> · Costo unitario actual: <b>${fmt(mat.costoUnitario||0)}</b>
   <label style="display:flex;gap:8px;align-items:center;margin-top:8px;cursor:pointer"><input type="checkbox" id="mg-aplicar-stock" style="width:auto" ${marcado?'checked':''} onchange="gastoCalcTotal()">
-   Sumar la cantidad al stock y actualizar el costo unitario de este material</label></div>`;
+   📦 Sumar la cantidad al stock</label>
+  <div style="margin-top:8px"><label style="font-size:11px;color:var(--gris);display:block;margin-bottom:3px">Costo unitario del material</label>
+   <select id="mg-precio-modo" onchange="gastoCalcTotal()" style="width:100%">
+    <option value="auto">Subir si es más caro · si es más barato, dejar el actual</option>
+    <option value="si">Siempre actualizar al precio de esta compra</option>
+    <option value="no">No tocar el costo</option></select>
+   <div id="mg-precio-hint" style="font-size:11px;margin-top:4px"></div></div></div>`;
  gastoCalcTotal();
 }
 function gastoCalcTotal(){
@@ -1110,16 +1116,36 @@ function gastoCalcTotal(){
  const el=document.getElementById('mg-total');if(el)el.value=fmt(c*p);
  const matId=document.getElementById('mg-material')?.dataset.materialId;
  const nota=document.getElementById('mg-material-nota');
- if(matId&&document.getElementById('mg-aplicar-stock')?.checked){
+ if(nota)nota.remove();
+ if(matId){
   const mat=getMateriales().find(x=>x.id===Number(matId));
-  if(mat&&nota)nota.remove();
-  if(mat){
-   const div=document.getElementById('mg-material-info');
-   let n=document.getElementById('mg-material-nota');
-   if(!n){n=document.createElement('div');n.id='mg-material-nota';n.style.cssText='font-size:11px;color:var(--verde);margin-top:6px';div.appendChild(n);}
-   n.innerHTML=c>0?`Al guardar: stock ${mat.stock||0} → <b>${(mat.stock||0)+c} ${mat.unidad||'u.'}</b>${p>0&&Math.abs(p-(mat.costoUnitario||0))>0.01?` · costo unitario ${fmt(mat.costoUnitario||0)} → <b>${fmt(p)}</b>`:''}`:'';
+  const div=document.getElementById('mg-material-info');
+  if(mat&&div){
+   const conStock=!!document.getElementById('mg-aplicar-stock')?.checked;
+   const modo=document.getElementById('mg-precio-modo')?.value||'auto';
+   const cambia=materialCambiaPrecio(mat,p,modo);
+   const hint=document.getElementById('mg-precio-hint');
+   if(hint){
+    const act=mat.costoUnitario||0,dif=act>0&&p>0?Math.round((p/act-1)*1000)/10:0;
+    if(!(p>0)||!(act>0))hint.innerHTML='';
+    else if(Math.abs(p-act)<0.01)hint.innerHTML='<span style="color:var(--gris)">Mismo costo que el actual.</span>';
+    else if(p>act)hint.innerHTML=`<span style="color:var(--naranja)">Esta compra es ${dif}% más cara que el costo actual (${fmt(act)}). ${cambia?'Se sube el costo.':'No se toca el costo.'}</span>`;
+    else hint.innerHTML=`<span style="color:var(--verde)">Esta compra es ${Math.abs(dif)}% más barata que el costo actual (${fmt(act)}). ${cambia?'Se baja el costo.':'Se deja el costo y los precios como están: la diferencia es ganancia.'}</span>`;
+   }
+   const partes=[];
+   if(conStock&&c>0)partes.push(`stock ${mat.stock||0} → <b>${(mat.stock||0)+c} ${mat.unidad||'u.'}</b>`);
+   if(cambia)partes.push(`costo unitario ${fmt(mat.costoUnitario||0)} → <b>${fmt(p)}</b>`);
+   if(partes.length){const n=document.createElement('div');n.id='mg-material-nota';n.style.cssText='font-size:11px;color:var(--verde);margin-top:6px';n.innerHTML='Al guardar: '+partes.join(' · ');div.appendChild(n);}
   }
  }
+}
+// ¿Esta compra cambia el costo del material? auto: solo si sube; si: siempre; no: nunca
+function materialCambiaPrecio(mat,precio,modo){
+ if(!(precio>0)||!mat)return false;
+ const act=mat.costoUnitario||0;
+ if(modo==='no')return false;
+ if(modo==='si')return Math.abs(precio-act)>0.001;
+ return precio>act+0.001||!(act>0);
 }
 function gastoPreviewTarjeta(){
  const e=document.getElementById('mg-cierre-txt');if(!e)return;
@@ -1177,11 +1203,12 @@ function revertirAjusteMaterial(ajuste){
 // para que no quede un valor viejo "ganándole" al nuevo en el cálculo de precio de uso). Como los productos leen
 // el precio del material en el momento de calcular, esto actualiza sola toda la Lista de precios y los presupuestos
 // que todavía no fijaron su precio vigente.
-function aplicarCompraAMaterial(materialId,cantidad,precioUnitario){
+function aplicarCompraAMaterial(materialId,cantidad,precioUnitario,modoPrecio,sumarStock){
  const lista=getMateriales(),m=lista.find(x=>x.id===materialId);
  if(!m)return null;
+ if(sumarStock===false)cantidad=0;
  m.stock=(m.stock||0)+(cantidad||0);
- if(precioUnitario>0){m.costoUnitario=precioUnitario;m.costoConEnvio=m.fletePct>0?Math.round(precioUnitario*(1+m.fletePct/100)*100)/100:precioUnitario;}
+ if(precioUnitario>0&&materialCambiaPrecio(m,precioUnitario,modoPrecio||'si')){m.costoUnitario=precioUnitario;m.costoConEnvio=m.fletePct>0?Math.round(precioUnitario*(1+m.fletePct/100)*100)/100:precioUnitario;}
  m.updatedAt=Date.now();
  DB.set('materiales',lista);
  return{materialId,cantidad:cantidad||0};
@@ -1200,6 +1227,9 @@ function guardarGasto(id){
  const materialIdStr=document.getElementById('mg-material')?.dataset.materialId;
  const materialId=materialIdStr?Number(materialIdStr):null;
  const aplicarStock=materialId&&!!document.getElementById('mg-aplicar-stock')?.checked;
+ const modoPrecio=document.getElementById('mg-precio-modo')?.value||'auto';
+ const matSel=materialId?getMateriales().find(x=>x.id===materialId):null;
+ const tocaPrecio=!!matSel&&materialCambiaPrecio(matSel,precio,modoPrecio);
  const lista=getGastos();
  const prev=id?lista.find(x=>x.id===id):null;
  if(!fecha){alert('Ingresá la fecha');return;}
@@ -1224,7 +1254,7 @@ function guardarGasto(id){
  // Igual con el stock: se deshace lo que este gasto había sumado antes (si cambió cantidad o material) y se
  // vuelve a aplicar con los datos actuales. El precio del material solo se toca si se pidió aplicar esta vez.
  if(prev&&prev.materialAjuste)revertirAjusteMaterial(prev.materialAjuste);
- g.materialAjuste=aplicarStock?aplicarCompraAMaterial(materialId,g.cant,precio):null;
+ g.materialAjuste=(aplicarStock||tocaPrecio)?aplicarCompraAMaterial(materialId,g.cant,precio,modoPrecio,!!aplicarStock):null;
  g.aplicarStock=aplicarStock;
  const idx=prev?lista.findIndex(x=>x.id===id):-1;
  if(idx>=0)lista[idx]=g;else lista.push(g);
