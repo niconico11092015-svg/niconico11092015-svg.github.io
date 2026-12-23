@@ -3996,7 +3996,7 @@ function guardarPagoOT(otId){
  const estructuraPago=estructuraEconomicaPresup(presupOrigenPago);
  const prevPagadoOT=(lista[idx].pagosOT||[]).reduce((s,p)=>s+(parseFloat(p.monto)||0),0);
  // MOD FINANZAS: registrar el cobro en el flujo de caja de Administración
- const movId=registrarMovimiento('ingreso',medio,'',monto,`Cobro OT-${String(lista[idx].num).padStart(3,'0')} ${lista[idx].apellido||''} ${lista[idx].nombre||''}`,`OT-${lista[idx].num}`,estructuraPago,prevPagadoOT);
+ const movId=registrarMovimiento('ingreso',medio,'',monto,`Cobro OT-${String(lista[idx].num).padStart(3,'0')} ${lista[idx].apellido||''} ${lista[idx].nombre||''}`,`OT-${lista[idx].num}`,estructuraPago,prevPagadoOT,fecha);
  // CORRECCIÓN: cada pago tiene ID propio y queda enlazado al movimiento que generó, para poder rastrear si se editan por separado
  lista[idx].pagosOT.push({id:pagoId,fecha,forma,medio,monto,movimientoId:movId});
  // verificar si quedó saldado
@@ -8790,7 +8790,7 @@ function guardarCobroCC(ccId){
  const idx=lista.findIndex(c=>c.id===ccId);
  if(idx<0)return;
  if(!lista[idx].pagos)lista[idx].pagos=[];
- const movId=registrarMovimiento('ingreso',medio,'',monto,`Cobro CC-${String(lista[idx].num).padStart(3,'0')} ${lista[idx].apellido||''} ${lista[idx].nombre||''}`,`CC-${lista[idx].num}`);
+ const movId=registrarMovimiento('ingreso',medio,'',monto,`Cobro CC-${String(lista[idx].num).padStart(3,'0')} ${lista[idx].apellido||''} ${lista[idx].nombre||''}`,`CC-${lista[idx].num}`,undefined,undefined,fecha);
  // CORRECCIÓN: cada pago tiene ID propio y queda enlazado al movimiento financiero correspondiente
  lista[idx].pagos.push({id:DB.nuevoId(),fecha,forma:MEDIOS_PAGO[medio],monto,movimientoId:movId});
  DB.set('cuentas',lista);
