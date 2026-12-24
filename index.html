@@ -2811,9 +2811,10 @@ function calcCombo(cb,cfg,idx){
  cfg=cfg||getCosteoCfg();idx=idx||materialesIndice();
  let costo=0,sumaMin=0,directo=0,faltan=[];const lineas=[];
  (cb.items||[]).forEach(it=>{
-  const p=getProductos().find(x=>x.id===it.productoId);
+  const p=getProdTodos().find(x=>x.id===it.productoId);
   if(!p){faltan.push('Un mueble del combo ya no está en la lista');return;}
-  const c=calcProducto(p,cfg,idx),n=parseFloat(it.cant)||0;
+  // Reventa: su costo es lo que pagás (con envío), sin tasa fija ni mano de obra del taller
+  const c=p.esReventa?(()=>{const rc=reventaCalc(p);return{costo:rc.costoEnvio,directo:rc.costoEnvio,min:rc.precio,horas:0,faltan:rc.costoEnvio>0?[]:['sin costo cargado'],lineas:[]};})():calcProducto(p,cfg,idx),n=parseFloat(it.cant)||0;
   costo+=c.costo*n;directo+=(c.directo||0)*n;sumaMin+=c.min*n;
   c.faltan.forEach(f=>faltan.push(p.nombre+': '+f));
   lineas.push({p,c,n});
@@ -2824,7 +2825,7 @@ function calcCombo(cb,cfg,idx){
  return{costo,directo,fijos:costo-directo,impVenta,precio,sumaMin,ahorro:sumaMin>0?1-precio/sumaMin:0,margen:m,faltan,lineas,ganancia,gananciaBruta,pctGan:precio>0?ganancia/precio*100:0};
 }
 function comboDescripcion(cb){
- return(cb.items||[]).map(it=>{const p=getProductos().find(x=>x.id===it.productoId);return p?((parseFloat(it.cant)||0)+'× '+p.nombre):'';}).filter(Boolean).join(' + ');
+ return(cb.items||[]).map(it=>{const p=getProdTodos().find(x=>x.id===it.productoId);return p?((parseFloat(it.cant)||0)+'× '+p.nombre):'';}).filter(Boolean).join(' + ');
 }
 function combosHtml(){
  const cfg=getCosteoCfg(),idx=materialesIndice(),lista=getCombos().slice().sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
@@ -2853,15 +2854,15 @@ function abrirComboEditor(id){
 function comboRender(){
  const box=document.getElementById('combo-box');if(!box)return;
  const cfg=getCosteoCfg(),r=calcCombo({items:_combo.items},cfg);
- const filas=_combo.items.map((it,i)=>{const p=getProductos().find(x=>x.id===it.productoId);
-  return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--crema2)"><div style="flex:1;font-size:12px;font-weight:600">${gastoEsc(p?p.nombre:'(ya no está en la lista)')}</div>
+ const filas=_combo.items.map((it,i)=>{const p=getProdTodos().find(x=>x.id===it.productoId);
+  return `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--crema2)"><div style="flex:1;font-size:12px;font-weight:600">${p&&p.esReventa?'🛒 ':''}${gastoEsc(p?p.nombre:'(ya no está en la lista)')}</div>
    <input type="number" min="1" step="1" value="${it.cant}" style="width:60px" onchange="comboCant(${i},this.value)"><button class="cobro-btn" style="background:var(--rojo-cl);color:var(--rojo);padding:6px 10px" onclick="comboQuitar(${i})">✕</button></div>`;}).join('');
  const q=(_combo.q||'').trim().toLowerCase();
- const sug=q?getProductos().filter(p=>p.activo!==false&&((p.nombre||'')+' '+(p.codigo||'')).toLowerCase().includes(q)).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||'')).slice(0,8):[];
+ const sug=q?getProdTodos().filter(p=>p.activo!==false&&((p.nombre||'')+' '+(p.codigo||'')+' '+(p.proveedor||'')).toLowerCase().includes(q)).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||'')).slice(0,8):[];
  box.innerHTML=`<h3>🎁 ${_combo.id?'Editar combo':'Nuevo combo'}</h3>
   <div class="form-row"><label>Nombre del combo</label><input type="text" id="cb-nombre" value="${gastoEsc(_combo.nombre)}" placeholder="Ej: Dormitorio completo" oninput="_combo.nombre=this.value"></div>
   <div class="form-row"><label>Agregar mueble de la lista</label><input type="text" id="cb-q" value="${gastoEsc(_combo.q)}" placeholder="Buscar mueble o código..." oninput="comboBuscar(this.value)" autocomplete="off"></div>
-  <div id="cb-sug">${sug.map(p=>`<div class="item-card" style="padding:8px 12px;margin-bottom:6px" onclick="comboAgregar(${p.id})"><div class="item-nombre" style="font-size:12px;margin:0">＋ ${gastoEsc(p.nombre)}${medidasProducto(p)?` <span style="font-weight:400;color:var(--gris)">(${medidasProducto(p)})</span>`:''}</div></div>`).join('')}</div>
+  <div id="cb-sug">${sug.map(p=>`<div class="item-card" style="padding:8px 12px;margin-bottom:6px" onclick="comboAgregar(${p.id})"><div class="item-nombre" style="font-size:12px;margin:0">＋ ${p.esReventa?'🛒 ':''}${gastoEsc(p.nombre)}${medidasProducto(p)?` <span style="font-weight:400;color:var(--gris)">(${medidasProducto(p)})</span>`:''}</div></div>`).join('')}</div>
   <div style="margin:8px 0">${filas||'<p style="font-size:12px;color:var(--gris);text-align:center;padding:10px">Buscá y tocá un mueble para sumarlo.</p>'}</div>
   <div class="res-row"><span class="rl">Costo del combo</span><span class="rv">${fmt(r.costo)}</span></div>
   <div class="res-row"><span class="rl">Precio del combo (margen ${r.margen}%)</span><span class="rv" style="color:var(--marron2);font-weight:700">${fmt(r.precio)}</span></div>
@@ -2942,7 +2943,12 @@ function selComboConfirmar(id){
  if(!costeo)return;
  const cfg=getCosteoCfg(),sinPrecio=[];let horas=0;
  (cb.items||[]).forEach(it=>{
-  const p=getProductos().find(x=>x.id===it.productoId);if(!p)return;
+  const p=getProdTodos().find(x=>x.id===it.productoId);if(!p)return;
+  if(p.esReventa){
+   const rc=reventaCalc(p),nr=(parseFloat(it.cant)||0)*cant;
+   agregarFilaCosteoMaterial({materialId:null,descripcion:p.nombre,cantidad:nr,costoUnitario:Math.round(rc.costoEnvio*100)/100,proveedor:p.proveedor||'Reventa',reventa:true});
+   return;
+  }
   const c=calcProducto(p,cfg),n=(parseFloat(it.cant)||0)*cant;
   c.lineas.forEach(l=>{if(!l.material||!(l.pu>0)){sinPrecio.push(l.descripcion);return;}costeoSumarMaterial(l.material,l.cantidad*n,l.pu);});
   horas+=c.horas*n;
