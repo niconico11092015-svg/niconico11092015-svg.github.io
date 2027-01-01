@@ -9425,6 +9425,48 @@ function gananciaMueblesHtml(){
  <div style="font-size:11px;color:var(--gris)">${gastoEsc(f.desc).slice(0,60)}</div>
  <div style="font-size:11px;color:var(--gris)">Precio ${fmt(f.precio)} · costo ${fmt(f.directo)} · fijos ${fmt(f.fijos)} · ${f.margen.toFixed(0)}% ${f.base==='real'?'· real':'· ~estimado'}</div></div>`).join('')}</details></div>`;
 }
+
+// ── Ranking: qué muebles se vendieron más y cuánto dejaron ──
+window._rkPer=window._rkPer||'todo';window._rkOrd=window._rkOrd||'cant';
+function rkNorm(t){return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();}
+function rkNombreOT(d){return String(d||'').split(/[\n,;–—]|\s-\s/)[0].trim().slice(0,40)||'(sin descripción)';}
+function rkDesde(){const h=new Date(),p=window._rkPer,y=h.getFullYear(),m=h.getMonth();
+ if(p==='mes')return new Date(y,m,1);if(p==='90')return new Date(Date.now()-90*864e5);if(p==='anio')return new Date(y,0,1);return null;}
+function rkEnPeriodo(f,d){if(!d)return true;const x=new Date(String(f||'').slice(0,10)+'T12:00:00');return !isNaN(x)&&x>=d;}
+function calcRankMuebles(){
+ const d=rkDesde(),cfg=getCosteoCfg(),idx=materialesIndice(),prods=getProdTodos();
+ const mostrador={},medida={};
+ const add=(G,nombre,cant,precio,costo)=>{const k=rkNorm(nombre)||'sin nombre';const g=G[k]||(G[k]={nombre:nombre||'(sin nombre)',veces:{},cant:0,ingreso:0,ingCosto:0,costo:0,sinCosto:0});
+  g.veces[nombre]=(g.veces[nombre]||0)+1;g.cant+=cant;g.ingreso+=precio;if(costo!=null){g.ingCosto+=precio;g.costo+=costo;}else g.sinCosto+=cant;};
+ (getVentas()||[]).forEach(v=>{if(!rkEnPeriodo(v.fecha,d))return;
+  const nombre=(v.productoNombre||v.desc||'').trim()||'(sin detalle)',cant=parseFloat(v.cant)||1,tot=parseFloat(v.total)||0;
+  let costo=null;const pp=v.productoId&&prods.find(x=>x.id===v.productoId);
+  if(pp){const cu=pp.esReventa?reventaCalc(pp).costoEnvio:calcProducto(pp,cfg,idx).costo;if(cu>0)costo=cu*cant;}
+  add(mostrador,nombre,cant,tot,costo);});
+ calcGananciaMuebles().filas.forEach(f=>{const o=(DB.get('ordenes')||[]).find(x=>x.id===f.id);if(!o||!rkEnPeriodo(o.fecha,d))return;
+  add(medida,rkNombreOT(f.desc),1,f.precio,f.directo+f.fijos);});
+ const fin=G=>Object.values(G).map(g=>{g.nombre=Object.entries(g.veces).sort((a,b)=>b[1]-a[1])[0][0];g.gan=g.ingCosto-g.costo;g.margen=g.ingCosto>0?g.gan/g.ingCosto*100:null;return g;});
+ const ord=window._rkOrd,cmp={cant:(a,b)=>b.cant-a.cant||b.ingreso-a.ingreso,gan:(a,b)=>b.gan-a.gan,marg:(a,b)=>(b.margen==null?-1e9:b.margen)-(a.margen==null?-1e9:a.margen)}[ord];
+ return{mostrador:fin(mostrador).sort(cmp),medida:fin(medida).sort(cmp)};
+}
+function rkFilasHtml(L,unid){
+ if(!L.length)return'<p style="font-size:12px;color:var(--gris)">Sin datos en este período.</p>';
+ const col=v=>v>=0?'var(--verde2)':'var(--rojo)';
+ return L.slice(0,15).map((g,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--crema2)"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:13px">${i+1}. ${gastoEsc(g.nombre)}</b><b>${Math.round(g.cant*100)/100} ${unid}</b></div>
+  <div style="font-size:11px;color:var(--gris)">Vendido ${fmt(g.ingreso)}${g.margen!=null?` · ganancia <b style="color:${col(g.gan)}">${fmt(g.gan)}</b> (${g.margen.toFixed(0)}%)`:' · sin costo para calcular la ganancia'}${g.sinCosto>0&&g.margen!=null?` · ${Math.round(g.sinCosto)} sin costo (no entran en la ganancia)`:''}</div></div>`).join('')+(L.length>15?`<p style="font-size:11px;color:var(--gris)">Y ${L.length-15} más.</p>`:'');
+}
+function rankMueblesInner(){
+ const r=calcRankMuebles(),sel=(id,v,ops)=>`<select id="${id}" onchange="rankMueblesCambiar()" style="border:1.5px solid var(--crema3);border-radius:8px;padding:6px;background:var(--crema);font-size:12px">${ops.map(o=>`<option value="${o[0]}"${o[0]===v?' selected':''}>${o[1]}</option>`).join('')}</select>`;
+ return`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${sel('rk-per',window._rkPer,[['todo','Todo el historial'],['anio','Este año'],['90','Últimos 90 días'],['mes','Este mes']])}${sel('rk-ord',window._rkOrd,[['cant','Más vendidos'],['gan','Más ganancia'],['marg','Mayor margen']])}</div>
+ <div style="font-weight:700;font-size:13px;margin:6px 0 2px">🛒 Ventas (mostrador, stock y reventa)</div>${rkFilasHtml(r.mostrador,'u.')}
+ <div style="font-weight:700;font-size:13px;margin:14px 0 2px">🔨 Trabajos a medida (OT)</div>${rkFilasHtml(r.medida,'trab.')}`;
+}
+function rankMueblesCambiar(){window._rkPer=document.getElementById('rk-per').value;window._rkOrd=document.getElementById('rk-ord').value;const e=document.getElementById('rk-cont');if(e)e.innerHTML=rankMueblesInner();}
+function rankMueblesHtml(){
+ return`<div class="form-card"><h3>🏆 Muebles más vendidos y su rentabilidad</h3>
+ <p style="font-size:11px;color:var(--gris);margin-bottom:8px">Agrupa por nombre: si el mismo mueble se escribió distinto ("Cuna" y "Cuna convertible"), aparece en dos renglones. La ganancia resta materiales, mano de obra y costos fijos. En las ventas de la lista usa el costo actual del producto; las OT usan el costo real, o el del presupuesto si no hay real.</p>
+ <div id="rk-cont">${rankMueblesInner()}</div></div>`;
+}
 function renderFinRenta(){
  const r=calcRentabilidad();
  const cfg=getFinCfg();
@@ -9508,6 +9550,7 @@ function renderFinRenta(){
  `:'<p style="font-size:12px;color:var(--gris)">Todavía no hay OTs con costo real y precio cargados para comparar.</p>'}
  </div>
  ${gananciaMueblesHtml()}
+ ${rankMueblesHtml()}
  <div class="form-card"><h3>🏺 Fondos (sobres internos)</h3>
  <p style="font-size:11px;color:var(--gris);margin-bottom:8px">No mueven plata real de tu banco/efectivo. Cada cobro se reparte según la estructura propia del presupuesto que lo originó (materiales/mano de obra/tasa fija/margen de ESE trabajo); el % de acá abajo es solo un resguardo para cobros sin presupuesto con costeo.</p>
  <div class="res-row"><span class="rl">📐 Materia Prima</span><span class="rv" style="color:${cfgFondos.saldoMateriaPrima<0?'var(--rojo)':'var(--marron2)'}">${fmt(cfgFondos.saldoMateriaPrima)}</span></div>
