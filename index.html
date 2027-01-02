@@ -9433,18 +9433,46 @@ function rkNombreOT(d){return String(d||'').split(/[\n,;–—]|\s-\s/)[0].trim(
 function rkDesde(){const h=new Date(),p=window._rkPer,y=h.getFullYear(),m=h.getMonth();
  if(p==='mes')return new Date(y,m,1);if(p==='90')return new Date(Date.now()-90*864e5);if(p==='anio')return new Date(y,0,1);return null;}
 function rkEnPeriodo(f,d){if(!d)return true;const x=new Date(String(f||'').slice(0,10)+'T12:00:00');return !isNaN(x)&&x>=d;}
+function rkSing(t){return rkNorm(t).split(' ').map(w=>w.length>3&&w.endsWith('s')?w.slice(0,-1):w).join(' ');}
+function rkProdMin(p,cfg,idx){if(p.esReventa)return reventaCalc(p).precio;const m=calcProducto(p,cfg,idx).min;return m>0?m:((p.vigente&&p.vigente.min)||0);}
+function rkProdCosto(p,cfg,idx){return p.esReventa?reventaCalc(p).costoEnvio:calcProducto(p,cfg,idx).costo;}
+// Si lo vendido es un combo (de la lista de combos, o escrito "mesa + 6 sillas"), lo separa en sus muebles.
+// El precio se reparte según lo que vale cada mueble suelto en tu lista. Devuelve null si no es un combo que se pueda separar.
+function rkSepararCombo(desc,cant,cfg,idx){
+ const prods=getProdTodos(),nd=rkNorm(desc);let comp=null;
+ const cb=(getCombos()||[]).find(c=>{const n=rkNorm(c.nombre);return n&&(nd.startsWith('combo '+n)||nd===n);});
+ if(cb){comp=(cb.items||[]).map(it=>({p:prods.find(x=>x.id===it.productoId),q:(parseFloat(it.cant)||1)})).filter(c=>c.p);}
+ else if(/\+/.test(desc)){
+  const partes=String(desc).replace(/^combo\s*/i,'').split('+').map(x=>x.trim()).filter(Boolean),tmp=[];
+  for(const t of partes){
+   const m=t.match(/^(\d+)\s*(?:x|×)?\s*(.+)$/i),q=m?parseInt(m[1],10):1,nom=rkSing(m?m[2]:t);
+   const cand=prods.filter(x=>{const n=rkSing(x.nombre);return n&&(n===nom||n.includes(nom)||nom.includes(n));}).sort((a,b)=>Math.abs(rkSing(a.nombre).length-nom.length)-Math.abs(rkSing(b.nombre).length-nom.length));
+   if(!cand.length)return null;tmp.push({p:cand[0],q});
+  }
+  if(tmp.length>=2)comp=tmp;
+ }
+ if(!comp||comp.length<2)return null;
+ const w=comp.map(c=>Math.max(0,rkProdMin(c.p,cfg,idx)*c.q));const sw=w.reduce((a,b)=>a+b,0);
+ if(!(sw>0))return null;
+ return comp.map((c,i)=>({nombre:c.p.nombre+' (de combo)',cant:c.q*cant,peso:w[i]/sw,costoProp:rkProdCosto(c.p,cfg,idx)*c.q*cant}));
+}
 function calcRankMuebles(){
  const d=rkDesde(),cfg=getCosteoCfg(),idx=materialesIndice(),prods=getProdTodos();
  const mostrador={},medida={};
- const add=(G,nombre,cant,precio,costo)=>{const k=rkNorm(nombre)||'sin nombre';const g=G[k]||(G[k]={nombre:nombre||'(sin nombre)',veces:{},cant:0,ingreso:0,ingCosto:0,costo:0,sinCosto:0});
+ const add0=(G,nombre,cant,precio,costo)=>{const k=rkNorm(nombre)||'sin nombre';const g=G[k]||(G[k]={nombre:nombre||'(sin nombre)',veces:{},cant:0,ingreso:0,ingCosto:0,costo:0,sinCosto:0});
   g.veces[nombre]=(g.veces[nombre]||0)+1;g.cant+=cant;g.ingreso+=precio;if(costo!=null){g.ingCosto+=precio;g.costo+=costo;}else g.sinCosto+=cant;};
+ const add=(G,nombre,cant,precio,costo)=>{const c=rkSepararCombo(nombre,cant,cfg,idx);if(!c){add0(G,nombre,cant,precio,costo);return;}
+  const sc=c.reduce((a,x)=>a+x.costoProp,0);
+  c.forEach(x=>add0(G,x.nombre,x.cant,precio*x.peso,costo!=null?(sc>0?costo*x.costoProp/sc:costo*x.peso):(x.costoProp>0?x.costoProp:null)));};
  (getVentas()||[]).forEach(v=>{if(!rkEnPeriodo(v.fecha,d))return;
   const nombre=(v.productoNombre||v.desc||'').trim()||'(sin detalle)',cant=parseFloat(v.cant)||1,tot=parseFloat(v.total)||0;
   let costo=null;const pp=v.productoId&&prods.find(x=>x.id===v.productoId);
   if(pp){const cu=pp.esReventa?reventaCalc(pp).costoEnvio:calcProducto(pp,cfg,idx).costo;if(cu>0)costo=cu*cant;}
   add(mostrador,nombre,cant,tot,costo);});
  calcGananciaMuebles().filas.forEach(f=>{const o=(DB.get('ordenes')||[]).find(x=>x.id===f.id);if(!o||!rkEnPeriodo(o.fecha,d))return;
-  add(medida,rkNombreOT(f.desc),1,f.precio,f.directo+f.fijos);});
+  const pr=presupDeOT(o),its=((pr&&pr.items)||[]).filter(i=>(parseFloat(i.cant)||0)*(parseFloat(i.precio)||0)>0),st=its.reduce((a,i)=>a+i.cant*i.precio,0),ct=f.directo+f.fijos;
+  if(its.length&&st>0)its.forEach(i=>{const t=i.cant*i.precio;add(medida,(rkSepararCombo(i.desc,i.cant,cfg,idx)?String(i.desc||''):rkNombreOT(i.desc)),i.cant,f.precio*t/st,ct*t/st);});
+  else add(medida,rkNombreOT(f.desc),1,f.precio,ct);});
  const fin=G=>Object.values(G).map(g=>{g.nombre=Object.entries(g.veces).sort((a,b)=>b[1]-a[1])[0][0];g.gan=g.ingCosto-g.costo;g.margen=g.ingCosto>0?g.gan/g.ingCosto*100:null;return g;});
  const ord=window._rkOrd,cmp={cant:(a,b)=>b.cant-a.cant||b.ingreso-a.ingreso,gan:(a,b)=>b.gan-a.gan,marg:(a,b)=>(b.margen==null?-1e9:b.margen)-(a.margen==null?-1e9:a.margen)}[ord];
  return{mostrador:fin(mostrador).sort(cmp),medida:fin(medida).sort(cmp)};
@@ -9453,7 +9481,7 @@ function rkFilasHtml(L,unid){
  if(!L.length)return'<p style="font-size:12px;color:var(--gris)">Sin datos en este período.</p>';
  const col=v=>v>=0?'var(--verde2)':'var(--rojo)';
  return L.slice(0,15).map((g,i)=>`<div style="padding:8px 0;border-bottom:1px solid var(--crema2)"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:13px">${i+1}. ${gastoEsc(g.nombre)}</b><b>${Math.round(g.cant*100)/100} ${unid}</b></div>
-  <div style="font-size:11px;color:var(--gris)">Vendido ${fmt(g.ingreso)}${g.margen!=null?` · ganancia <b style="color:${col(g.gan)}">${fmt(g.gan)}</b> (${g.margen.toFixed(0)}%)`:' · sin costo para calcular la ganancia'}${g.sinCosto>0&&g.margen!=null?` · ${Math.round(g.sinCosto)} sin costo (no entran en la ganancia)`:''}</div></div>`).join('')+(L.length>15?`<p style="font-size:11px;color:var(--gris)">Y ${L.length-15} más.</p>`:'');
+  <div style="font-size:11px;color:var(--gris)">Vendido ${fmt(g.ingreso)}${g.cant>0?` · ${fmt(g.ingreso/g.cant)} c/u`:''}${g.margen!=null?` · ganancia <b style="color:${col(g.gan)}">${fmt(g.gan)}</b> (${g.margen.toFixed(0)}%)`:' · sin costo para calcular la ganancia'}${g.sinCosto>0&&g.margen!=null?` · ${Math.round(g.sinCosto)} sin costo (no entran en la ganancia)`:''}</div></div>`).join('')+(L.length>15?`<p style="font-size:11px;color:var(--gris)">Y ${L.length-15} más.</p>`:'');
 }
 function rankMueblesInner(){
  const r=calcRankMuebles(),sel=(id,v,ops)=>`<select id="${id}" onchange="rankMueblesCambiar()" style="border:1.5px solid var(--crema3);border-radius:8px;padding:6px;background:var(--crema);font-size:12px">${ops.map(o=>`<option value="${o[0]}"${o[0]===v?' selected':''}>${o[1]}</option>`).join('')}</select>`;
@@ -9464,7 +9492,7 @@ function rankMueblesInner(){
 function rankMueblesCambiar(){window._rkPer=document.getElementById('rk-per').value;window._rkOrd=document.getElementById('rk-ord').value;const e=document.getElementById('rk-cont');if(e)e.innerHTML=rankMueblesInner();}
 function rankMueblesHtml(){
  return`<div class="form-card"><h3>🏆 Muebles más vendidos y su rentabilidad</h3>
- <p style="font-size:11px;color:var(--gris);margin-bottom:8px">Agrupa por nombre: si el mismo mueble se escribió distinto ("Cuna" y "Cuna convertible"), aparece en dos renglones. La ganancia resta materiales, mano de obra y costos fijos. En las ventas de la lista usa el costo actual del producto; las OT usan el costo real, o el del presupuesto si no hay real.</p>
+ <p style="font-size:11px;color:var(--gris);margin-bottom:8px">Los combos se separan en sus muebles (ej. "Mesa eco 160 (de combo)" y "Silla (de combo)"): el precio del combo se reparte según lo que vale cada mueble suelto en tu lista. Agrupa por nombre: si el mismo mueble se escribió distinto ("Cuna" y "Cuna convertible"), aparece en dos renglones. La ganancia resta materiales, mano de obra y costos fijos. En las ventas de la lista usa el costo actual del producto; las OT usan el costo real, o el del presupuesto si no hay real.</p>
  <div id="rk-cont">${rankMueblesInner()}</div></div>`;
 }
 function renderFinRenta(){
